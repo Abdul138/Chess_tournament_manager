@@ -165,7 +165,8 @@ def create_access_token(user_id: str, role: str) -> str:
     """Make a signed token saying "this is user_id, with this role".
 
     The token is valid for TOKEN_LIFETIME_SECONDS (1 day). It is signed with
-    JWT_SECRET from config.py.
+    JWT_SECRET from config.py (RuntimeError if it is missing, which the
+    startup check in main.py already prevents).
     """
     issued_at = _now()
     payload = {
@@ -182,7 +183,8 @@ def decode_access_token(token: str) -> dict:
     """Check a token and return its payload: {"sub", "role", "iat", "exp"}.
 
     Raises ValueError if the token is not in our format, has been changed,
-    was signed with a different secret, or has expired.
+    was signed with a different secret, or has expired. (Like
+    create_access_token, it raises RuntimeError if JWT_SECRET is missing.)
     """
     if not isinstance(token, str):
         raise ValueError("invalid token")

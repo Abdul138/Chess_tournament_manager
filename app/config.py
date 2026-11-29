@@ -30,6 +30,11 @@ def read_env_file(path: Path) -> dict[str, str]:
     - An optional `export ` in front of the key is allowed (shell style).
     - Matching quotes around the value are removed: KEY="a b" gives `a b`.
     - Lines without an = sign are ignored.
+    - There are no inline comments: in `KEY=abc # note` the value is
+      `abc # note`, so put comments on their own line.
+
+    The file is read as UTF-8; "utf-8-sig" also skips the invisible marker
+    (BOM) that some Windows editors put at the start of a file.
 
     Returns an empty dict if the file doesn't exist.
     """
@@ -37,7 +42,7 @@ def read_env_file(path: Path) -> dict[str, str]:
         return {}
 
     values: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue

@@ -46,6 +46,14 @@ def test_read_env_file_parses_key_value_lines(tmp_path):
     }
 
 
+def test_read_env_file_handles_windows_bom(tmp_path):
+    """Notepad and PowerShell can add an invisible BOM at the start of the file."""
+    env_file = tmp_path / ".env"
+    env_file.write_text("JWT_SECRET=abc\n", encoding="utf-8-sig")
+
+    assert read_env_file(env_file) == {"JWT_SECRET": "abc"}
+
+
 def test_read_env_file_missing_file_gives_empty_dict(tmp_path):
     assert read_env_file(tmp_path / "does-not-exist") == {}
 
