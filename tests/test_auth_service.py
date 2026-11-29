@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import hmac
 import json
 import os
 import time
@@ -7,7 +8,14 @@ import time
 import pytest
 
 from app.config import DATA_DIR
-from app.services.auth_service import hash_password, verify_password
+from app.services import auth_service
+from app.services.auth_service import (
+    TOKEN_LIFETIME_SECONDS,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 
 
 # ---------- hash_password ----------
@@ -125,3 +133,170 @@ def test_sample_users_have_hashed_passwords():
     for user in users:
         assert user["password_hash"] != passwords[user["username"]]
         assert verify_password(passwords[user["username"]], user["password_hash"])
+
+
+# ---------- JWT login tokens ----------
+# These tests use a made-up test secret, never the real one from .env.
+
+TEST_SECRET = "test-secret-for-the-tests"
+START = 1_800_000_000  # a fixed "now" in seconds, so the tests don't depend on the clock
+
+
+@pytest.fixture
+def jwt_env(monkeypatch):
+    """Use the test secret and freeze the token clock at START."""
+    monkeypatch.setenv("JWT_SECRET", TEST_SECRET)
+    monkeypatch.setattr(auth_service, "_now", lambda: START)
+
+
+def set_clock(monkeypatch, seconds):
+    monkeypatch.setattr(auth_service, "_now", lambda: seconds)
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def b64url_json(data) -> str:
+    return b64url(json.dumps(data).encode())
+
+
+def sign(signing_input: str, secret: str = TEST_SECRET) -> str:
+    """Sign like a real JWT library would, to build hand-made tokens."""
+    return b64url(hmac.new(secret.encode(), signing_input.encode(), hashlib.sha256).digest())
+
+
+def hand_made_token(header, payload, secret=TEST_SECRET) -> str:
+    signing_input = f"{b64url_json(header)}.{b64url_json(payload)}"
+    return f"{signing_input}.{sign(signing_input, secret)}"
+
+
+def test_token_round_trip(jwt_env):
+    token = create_access_token("user-1", "organizer")
+
+    assert decode_access_token(token) == {
+        "sub": "user-1",
+        "role": "organizer",
+        "iat": START,
+        "exp": START + TOKEN_LIFETIME_SECONDS,
+    }
+
+
+def test_token_lifetime_is_one_day():
+    assert TOKEN_LIFETIME_SECONDS == 24 * 60 * 60
+
+
+def test_token_has_standard_jwt_shape(jwt_env):
+    header_part, payload_part, signature_part = create_access_token("user-1", "player").split(".")
+
+    pad = lambda text: text + "=" * (-len(text) % 4)
+    assert json.loads(base64.urlsafe_b64decode(pad(header_part))) == {"alg": "HS256", "typ": "JWT"}
+    assert json.loads(base64.urlsafe_b64decode(pad(payload_part)))["sub"] == "user-1"
+    # The signature is a normal HS256 signature, so other JWT tools can check it too.
+    assert signature_part == sign(f"{header_part}.{payload_part}")
+
+
+def test_token_is_valid_until_just_before_it_expires(jwt_env, monkeypatch):
+    token = create_access_token("user-1", "player")
+
+    set_clock(monkeypatch, START + TOKEN_LIFETIME_SECONDS - 1)
+    assert decode_access_token(token)["sub"] == "user-1"
+
+
+def test_expired_token_is_refused(jwt_env, monkeypatch):
+    token = create_access_token("user-1", "player")
+
+    set_clock(monkeypatch, START + TOKEN_LIFETIME_SECONDS)
+    with pytest.raises(ValueError, match="expired"):
+        decode_access_token(token)
+
+
+def test_token_signed_with_other_secret_is_refused(jwt_env, monkeypatch):
+    token = create_access_token("user-1", "player")
+
+    monkeypatch.setenv("JWT_SECRET", "a-different-secret")
+    with pytest.raises(ValueError, match="signature"):
+        decode_access_token(token)
+
+
+def test_changed_payload_is_refused(jwt_env):
+    """A player can't make themselves an organizer by editing the token."""
+    header_part, _, signature_part = create_access_token("user-1", "player").split(".")
+    forged_payload = b64url_json(
+        {"sub": "user-1", "role": "organizer", "iat": START, "exp": START + TOKEN_LIFETIME_SECONDS}
+    )
+
+    with pytest.raises(ValueError, match="signature"):
+        decode_access_token(f"{header_part}.{forged_payload}.{signature_part}")
+
+
+def test_alg_none_token_is_refused(jwt_env):
+    """A classic attack: claim the token isn't signed at all."""
+    payload = {"sub": "user-1", "role": "organizer", "iat": START, "exp": START + 60}
+    token = f"{b64url_json({'alg': 'none', 'typ': 'JWT'})}.{b64url_json(payload)}."
+
+    with pytest.raises(ValueError):
+        decode_access_token(token)
+
+
+def test_correctly_signed_token_with_other_alg_is_refused(jwt_env):
+    payload = {"sub": "user-1", "role": "player", "iat": START, "exp": START + 60}
+
+    with pytest.raises(ValueError):
+        decode_access_token(hand_made_token({"alg": "HS512", "typ": "JWT"}, payload))
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"sub": "user-1", "role": "player", "iat": START},                     # no exp
+        {"sub": "user-1", "role": "player", "iat": START, "exp": "tomorrow"},  # exp not a number
+        {"sub": "user-1", "role": "player", "iat": START, "exp": True},        # bool is not a time
+        {"sub": "user-1", "role": "player", "iat": START, "exp": 1.8e9 + 60},  # float, not whole seconds
+        {"role": "player", "iat": START, "exp": START + 60},                   # no sub
+        {"sub": 1, "role": "player", "iat": START, "exp": START + 60},         # sub not a string
+        {"sub": "user-1", "iat": START, "exp": START + 60},                    # no role
+        ["not", "a", "dict"],
+    ],
+)
+def test_correctly_signed_token_with_bad_payload_is_refused(jwt_env, payload):
+    with pytest.raises(ValueError):
+        decode_access_token(hand_made_token({"alg": "HS256", "typ": "JWT"}, payload))
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "",
+        "abc",
+        "a.b",
+        "a.b.c.d",
+        "..",
+        "not base64!.also*not.x",
+        "ünï.cödé.sïg",
+        None,
+        123,
+    ],
+)
+def test_malformed_token_raises_value_error(jwt_env, token):
+    with pytest.raises(ValueError):
+        decode_access_token(token)
+
+
+def test_extra_characters_in_signature_are_refused(jwt_env):
+    """Only the exact signature text is accepted, not variations of it."""
+    token = create_access_token("user-1", "player")
+
+    for changed in (token + "A", token + "=", token[:-1]):
+        with pytest.raises(ValueError):
+            decode_access_token(changed)
+
+
+def test_create_token_needs_jwt_secret(monkeypatch, tmp_path):
+    from app import config
+
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setattr(config, "ENV_FILE", tmp_path / "missing.env")
+
+    with pytest.raises(RuntimeError, match="JWT_SECRET is not set"):
+        create_access_token("user-1", "player")

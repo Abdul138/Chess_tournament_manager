@@ -35,6 +35,16 @@ If PowerShell says running scripts is disabled, allow it for your user once with
 
 Once the virtual environment is active, the commands below are the same on every system.
 
+## Create the `.env` file
+
+The app signs login tokens with a secret key, `JWT_SECRET`, and refuses to start without it. Keep it in a file named `.env` in the project root. `.env` is gitignored, so the secret is never committed. Generate a random secret and save it:
+
+```sh
+python -c "import secrets; open('.env', 'w').write('JWT_SECRET=' + secrets.token_hex(32) + '\n')"
+```
+
+An environment variable called `JWT_SECRET` overrides the value in `.env`. The tests don't need `.env`: they use their own test secret.
+
 ## Run the application
 
 ```sh

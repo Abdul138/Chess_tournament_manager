@@ -1,10 +1,26 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
-app = FastAPI(title="Chess Tournament Manager")
+from app.config import get_jwt_secret
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Code that runs once when the server starts (before `yield`).
+
+    We check the settings here so a missing JWT_SECRET stops the server
+    straight away with a clear error, instead of failing later when someone
+    tries to log in (decided in issue #21).
+    """
+    get_jwt_secret()  # raises RuntimeError if JWT_SECRET is missing
+    yield
+
+
+app = FastAPI(title="Chess Tournament Manager", lifespan=lifespan)
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
     """Simple check that the server is running."""
     return {"status": "ok"}
-
