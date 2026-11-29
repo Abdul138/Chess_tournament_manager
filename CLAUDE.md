@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Early-stage FastAPI backend for running chess tournaments. Only `app/main.py` (a `/health` endpoint) and the Pydantic models in `app/models/` are implemented. The routes, services, repositories, `app/config.py`, `tests/conftest.py` and most test files are empty placeholders that show where the code is meant to go.
+Early-stage FastAPI backend for running chess tournaments. The models, repositories, services and `app/config.py` are implemented and tested; `app/main.py` only has a `/health` endpoint. The routes in `app/routes/` are still empty placeholders that show where the code is meant to go.
 
 ## Commands
 
@@ -28,7 +28,8 @@ The user is learning backend development: explain changes in beginner-friendly t
 The layers are routes → services → repositories → models:
 
 - `app/routes/`: FastAPI routers (`auth`, `tournaments`, `games`). These must be included in `app/main.py`.
-- `app/services/`: business logic. `auth_service` (password hashing with the built-in `hashlib.scrypt`, stored as `scrypt$n$r$p$salt$hash`, and later JWT; the JWT secret is meant to come from `.env`, which is gitignored), `tournament_service` (lifecycle, registration, withdrawal and pairing each round into games), `pairing` (round-robin and Swiss pairing), and `standings` (a pure `calculate_standings` function: win 1, draw ½, loss 0, bye 1; tie-breaks head-to-head, then Sonneborn-Berger, then wins; still-tied players share a rank; withdrawn players are left out; decided in #20). `TournamentService.get_standings` loads the games and calls it.
+- `app/services/`: business logic. `auth_service` (password hashing with the built-in `hashlib.scrypt`, stored as `scrypt$n$r$p$salt$hash`; and HS256 JWTs built with `hmac`/`hashlib`, no PyJWT: `create_access_token(user_id, role)` makes a token valid for 1 day with no refresh tokens, `decode_access_token(token)` returns the payload `{sub, role, iat, exp}` or raises `ValueError`; decided in #21), `tournament_service` (lifecycle, registration, withdrawal and pairing each round into games), `pairing` (round-robin and Swiss pairing), and `standings` (a pure `calculate_standings` function: win 1, draw ½, loss 0, bye 1; tie-breaks head-to-head, then Sonneborn-Berger, then wins; still-tied players share a rank; withdrawn players are left out; decided in #20). `TournamentService.get_standings` loads the games and calls it.
+- `app/config.py`: `DATA_DIR`, and settings read from the environment first, then from `.env` in the project root (own parser, no python-dotenv; decided in #21). `get_jwt_secret()` raises `RuntimeError` if `JWT_SECRET` is missing, and `app/main.py`'s lifespan calls it, so the app refuses to start without it. Tests set `JWT_SECRET` with `monkeypatch.setenv`; `with TestClient(app)` runs the startup check, plain `TestClient(app)` does not.
 - `app/repositories/`: persistence over flat JSON files in `data/` (`users.json`, `tournaments.json`, `games.json`), with shared logic in `base.py`. There is no database.
 - `app/models/`: Pydantic v2 models, re-exported from `app/models/__init__.py`.
 

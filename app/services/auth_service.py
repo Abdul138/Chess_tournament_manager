@@ -1,4 +1,6 @@
-"""Auth service: password hashing (and, later, JWT login tokens).
+"""Auth service: password hashing and JWT login tokens.
+
+The password part comes first; the JWT part is further down.
 
 We never store a user's real password. Instead we store a *hash*: the result
 of running the password through a one-way function. At login we hash the
@@ -23,7 +25,12 @@ without breaking passwords that were already saved.
 import base64
 import hashlib
 import hmac
+import json
+import re
 import secrets
+import time
+
+from app.config import get_jwt_secret
 
 # ---------- Settings ----------
 # n = CPU/memory cost, r = block size, p = parallelism. Memory used is about
@@ -100,3 +107,116 @@ def verify_password(plain: str, stored_hash: str) -> bool:
     # compare_digest takes the same time whether the first byte or the last
     # byte differs, so an attacker can't learn the hash by timing us.
     return hmac.compare_digest(actual, expected)
+
+
+# =====================================================================
+# JWT login tokens
+# =====================================================================
+# After logging in, a user gets a *token*: a short piece of text they send
+# with every request, so the server knows who they are without asking for
+# the password again. We use the JWT format with HS256 signing, built with
+# Python's own hmac and hashlib instead of a package like PyJWT (decided in
+# issue #21). A token has three parts separated by dots:
+#
+#     <header>.<payload>.<signature>
+#
+# - header:    {"alg": "HS256", "typ": "JWT"}, the signing method
+# - payload:   {"sub": user id, "role": ..., "iat": issued at, "exp": expires at}
+# - signature: HMAC-SHA256 of "<header>.<payload>", made with JWT_SECRET
+#
+# Each part is JSON (or raw bytes) encoded as base64url without "=" padding.
+# The payload is NOT encrypted: anyone can read it. What the signature gives
+# us is that nobody can *change* it (e.g. turn a player into an organizer)
+# without knowing JWT_SECRET, because the signature would no longer match.
+
+TOKEN_LIFETIME_SECONDS = 24 * 60 * 60  # 1 day, no refresh tokens (decided in #21)
+JWT_HEADER = {"alg": "HS256", "typ": "JWT"}
+
+# The characters base64url may contain (no "=" padding in JWTs).
+_BASE64URL_PART = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _now() -> int:
+    """The current time in whole seconds. Tests replace this to "travel in time"."""
+    return int(time.time())
+
+
+def _b64url_encode(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(text: str) -> bytes:
+    if not _BASE64URL_PART.fullmatch(text):
+        raise ValueError("invalid token")
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def _json_part(data: dict) -> str:
+    # separators without spaces keep the token short.
+    return _b64url_encode(json.dumps(data, separators=(",", ":")).encode("utf-8"))
+
+
+def _sign(signing_input: str, secret: str) -> str:
+    digest = hmac.new(secret.encode("utf-8"), signing_input.encode("utf-8"), hashlib.sha256).digest()
+    return _b64url_encode(digest)
+
+
+def create_access_token(user_id: str, role: str) -> str:
+    """Make a signed token saying "this is user_id, with this role".
+
+    The token is valid for TOKEN_LIFETIME_SECONDS (1 day). It is signed with
+    JWT_SECRET from config.py.
+    """
+    issued_at = _now()
+    payload = {
+        "sub": user_id,  # "subject": who the token is about (standard JWT name)
+        "role": role,
+        "iat": issued_at,
+        "exp": issued_at + TOKEN_LIFETIME_SECONDS,
+    }
+    signing_input = f"{_json_part(JWT_HEADER)}.{_json_part(payload)}"
+    return f"{signing_input}.{_sign(signing_input, get_jwt_secret())}"
+
+
+def decode_access_token(token: str) -> dict:
+    """Check a token and return its payload: {"sub", "role", "iat", "exp"}.
+
+    Raises ValueError if the token is not in our format, has been changed,
+    was signed with a different secret, or has expired.
+    """
+    if not isinstance(token, str):
+        raise ValueError("invalid token")
+    parts = token.split(".")
+    if len(parts) != 3:
+        raise ValueError("invalid token")
+    header_part, payload_part, signature_part = parts
+
+    # 1. Check the signature FIRST, before trusting anything inside the token.
+    #    We compare the encoded text, so there is exactly one valid spelling.
+    #    compare_digest takes the same time wherever the texts differ, so an
+    #    attacker can't work out the right signature by timing us. (We compare
+    #    bytes, because compare_digest refuses text with non-ASCII letters.)
+    expected = _sign(f"{header_part}.{payload_part}", get_jwt_secret())
+    if not hmac.compare_digest(expected.encode("utf-8"), signature_part.encode("utf-8")):
+        raise ValueError("invalid token signature")
+
+    # 2. The signature matches, so we made this token. Read it.
+    #    (json.loads raises ValueError for bad JSON, which is what we want.)
+    header = json.loads(_b64url_decode(header_part))
+    payload = json.loads(_b64url_decode(payload_part))
+    if not isinstance(header, dict) or header.get("alg") != "HS256":
+        raise ValueError("invalid token")
+    if not isinstance(payload, dict):
+        raise ValueError("invalid token")
+
+    expires_at = payload.get("exp")
+    # bool is a kind of int in Python, so rule it out explicitly.
+    if not isinstance(expires_at, int) or isinstance(expires_at, bool):
+        raise ValueError("invalid token")
+    if not isinstance(payload.get("sub"), str) or not isinstance(payload.get("role"), str):
+        raise ValueError("invalid token")
+
+    # 3. Is it still valid?
+    if _now() >= expires_at:
+        raise ValueError("token has expired")
+    return payload
