@@ -1,9 +1,16 @@
 """Pairing: deciding who plays whom in each round.
 
-Only round robin is implemented so far. Swiss pairing will be added later.
+Two formats:
+- round_robin_pairings: everyone plays everyone, worked out in advance.
+- swiss_pairings: each round is paired from the results so far, so players
+  on the same score meet each other.
 """
 
+from collections import defaultdict
 from collections.abc import Iterable
+
+from app.models import Game
+from app.services.standings import BYE_POINTS, RESULT_POINTS
 
 
 def round_robin_pairings(
@@ -79,3 +86,178 @@ def round_robin_pairings(
             white, black = black, white
         pairs.append((white, black))
     return pairs
+
+
+# ---------- Swiss ----------
+
+
+def swiss_pairings(
+    player_ids: list[str],
+    ratings: dict[str, int],
+    games: list[Game],
+) -> list[tuple[str, str | None]]:
+    """Return the (white_id, black_id) pairs for the next round of a Swiss.
+
+    - player_ids: the active players, in registration order.
+    - ratings: each player's rating (used for ranking).
+    - games: every game already played in this tournament (earlier rounds).
+      Games without a result yet are ignored.
+
+    A bye is returned as (player_id, None), like round_robin_pairings.
+    Fewer than 2 players means there is nothing to pair: returns [].
+
+    The rules (decided in issue #29):
+    1. Ranking: players are ranked by points (win 1, draw 1/2, loss 0,
+       bye 1), then rating (highest first), then registration order.
+       In round 1 everyone has 0 points, so this is just rating order.
+    2. Score groups: players with the same points are paired with each
+       other, top half against bottom half (with 8 players in round 1:
+       1 v 5, 2 v 6, 3 v 7, 4 v 8). When a group has an odd number of
+       players, its lowest-ranked player drops down and plays the
+       highest-ranked player of the next group.
+    3. No rematches: two players never meet twice.
+    4. Bye (odd number of players): the lowest-ranked player who hasn't had
+       a bye yet.
+    5. Colours: white goes to the player who has had fewer whites. If equal,
+       to the player who had black in their last game. If that is equal too,
+       the higher-ranked player gets white on boards 1, 3, 5, ... and black
+       on boards 2, 4, 6, ..., so whites are shared out evenly.
+
+    If rules 3 and 4 can't both be met (for example, more rounds than the
+    players can play without meeting twice), it tries the next-best choices.
+    If no pairing works at all, it raises ValueError.
+
+    Raises ValueError if a player id is repeated, a player has no rating, or
+    no valid pairing exists.
+    """
+    if len(player_ids) != len(set(player_ids)):
+        raise ValueError("player ids must be unique")
+    missing = [player_id for player_id in player_ids if player_id not in ratings]
+    if missing:
+        raise ValueError(f"no rating for player(s): {', '.join(missing)}")
+    if len(player_ids) < 2:
+        return []
+
+    # ---------- What happened so far ----------
+    points: dict[str, float] = defaultdict(float)
+    opponents: dict[str, set[str]] = defaultdict(set)
+    had_bye: set[str] = set()
+    whites: dict[str, int] = defaultdict(int)
+    last_colour: dict[str, str] = {}  # "white" or "black" in the player's latest game
+
+    for game in sorted(games, key=lambda g: g.round):
+        if game.black_id is None:
+            had_bye.add(game.white_id)
+            if game.result == "bye":
+                points[game.white_id] += BYE_POINTS
+            continue
+        opponents[game.white_id].add(game.black_id)
+        opponents[game.black_id].add(game.white_id)
+        whites[game.white_id] += 1
+        last_colour[game.white_id] = "white"
+        last_colour[game.black_id] = "black"
+        if game.result is not None:
+            white_points, black_points = RESULT_POINTS[game.result]
+            points[game.white_id] += white_points
+            points[game.black_id] += black_points
+
+    # ---------- Rule 1: ranking ----------
+    registration_order = {player_id: index for index, player_id in enumerate(player_ids)}
+    ranked = sorted(
+        player_ids,
+        key=lambda p: (-points[p], -ratings[p], registration_order[p]),
+    )
+    rank = {player_id: index for index, player_id in enumerate(ranked)}
+
+    # ---------- Rule 4: who gets the bye ----------
+    # Try the lowest-ranked player without a bye first. If the others then
+    # can't be paired without rematches, try the next one up.
+    if len(ranked) % 2 == 0:
+        bye_choices: list[str | None] = [None]
+    else:
+        bye_choices = [p for p in reversed(ranked) if p not in had_bye]
+
+    for bye_player in bye_choices:
+        to_pair = [p for p in ranked if p != bye_player]
+        pairs = _pair_score_groups(to_pair, points, opponents)
+        if pairs is not None:
+            break
+    else:
+        raise ValueError(
+            "no valid Swiss pairing: every option would mean a rematch or a second bye"
+        )
+
+    # ---------- Rule 5: colours ----------
+    # Board order: the pair with the highest-ranked player is board 1.
+    pairs.sort(key=lambda pair: rank[pair[0]])
+    result: list[tuple[str, str | None]] = []
+    for board, (higher, lower) in enumerate(pairs, start=1):
+        if whites[higher] != whites[lower]:
+            higher_is_white = whites[higher] < whites[lower]
+        elif last_colour.get(higher) != last_colour.get(lower):
+            # Exactly one of them had black last time (or only one has played).
+            higher_is_white = last_colour.get(higher) == "black" or last_colour.get(lower) == "white"
+        else:
+            higher_is_white = board % 2 == 1
+        result.append((higher, lower) if higher_is_white else (lower, higher))
+
+    if bye_player is not None:
+        result.append((bye_player, None))
+    return result
+
+
+def _pair_score_groups(
+    ranked: list[str],
+    points: dict[str, float],
+    opponents: dict[str, set[str]],
+) -> list[tuple[str, str]] | None:
+    """Pair an even-sized, ranked list of players without rematches (rules 2 and 3).
+
+    Returns (higher_ranked, lower_ranked) pairs, or None if it can't be done.
+
+    How it works ("backtracking"): take the top unpaired player and try
+    opponents from the most to the least preferred. For each try, pair the
+    rest the same way. If the rest gets stuck, undo the try and use the next
+    opponent. Swiss tournaments are small, so this is quick.
+    """
+    if not ranked:
+        return []
+
+    player, rest = ranked[0], ranked[1:]
+    for opponent in _preferred_opponents(player, rest, points):
+        if opponent in opponents[player]:
+            continue  # rule 3: no rematches
+        remaining = [p for p in rest if p != opponent]
+        later_pairs = _pair_score_groups(remaining, points, opponents)
+        if later_pairs is not None:
+            return [(player, opponent), *later_pairs]
+    return None
+
+
+def _preferred_opponents(player: str, rest: list[str], points: dict[str, float]) -> list[str]:
+    """Order the possible opponents of `player` (the top unpaired player) best first.
+
+    The group is `player` plus everyone in `rest` on the same points. Within
+    the group, the ideal opponent is the first player of the bottom half
+    (top half v bottom half). An odd-sized group leaves its lowest player
+    out, to drop down to the next group.
+
+    Order: the ideal opponent, then the rest of the bottom half, then the
+    top half (nearest first), then everyone else in ranking order.
+
+    If the player is alone on their score, they have dropped down from the
+    group above, so they play the highest-ranked player below them, which
+    is simply the next player in ranking order.
+    """
+    same_score = [p for p in rest if points[p] == points[player]]
+    if not same_score:
+        return list(rest)  # dropped down: rest is already in ranking order
+    group = [player, *same_score]
+    paired_size = len(group) - len(group) % 2  # odd group: lowest one drops down
+    half = paired_size // 2
+    bottom_half = group[half:paired_size]
+    top_half = group[1:half]
+    preferred = bottom_half + list(reversed(top_half))
+    if len(group) % 2 == 1:
+        preferred.extend(group[paired_size:])
+    return preferred + [p for p in rest if p not in preferred]
