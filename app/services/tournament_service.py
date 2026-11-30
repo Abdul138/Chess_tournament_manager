@@ -262,12 +262,13 @@ class TournamentService:
 
     def _swiss_pairs(self, tournament: Tournament) -> list[tuple[str, str | None]]:
         """Load what swiss_pairings needs (ratings and earlier games) and call it."""
+        # Read users.json once, not once per player.
+        all_ratings = {user.id: user.rating for user in self.user_repository.load_all()}
         ratings = {}
         for player_id in tournament.active_player_ids:
-            user = self.user_repository.get_by_id(player_id)
-            if user is None:
+            if player_id not in all_ratings:
                 raise ValueError(f"cannot pair round: no user with id {player_id!r}")
-            ratings[player_id] = user.rating
+            ratings[player_id] = all_ratings[player_id]
         games = self.game_repository.list_by_tournament(tournament.id)
         return swiss_pairings(tournament.active_player_ids, ratings, games)
 

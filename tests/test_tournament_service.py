@@ -988,6 +988,28 @@ def test_swiss_full_tournament_can_be_finished(tournament_service, user_repo, ga
     assert len(byes) == 3 and len(set(byes)) == 3  # one bye per round, never twice
 
 
+def test_swiss_withdrawn_player_is_not_paired(tournament_service, user_repo):
+    ratings = {"u1": 1500, "u2": 1400, "u3": 1300, "u4": 1200, "u5": 1100}
+    for player_id, rating in ratings.items():
+        user_repo.add(User(id=player_id, username=player_id, password_hash="x",
+                           role="player", rating=rating))
+    tournament = tournament_service.create_tournament(
+        name="Club Swiss", organizer_id="o1", format="swiss", max_players=5, num_rounds=2,
+    )
+    tournament_service.open_registration(tournament.id)
+    for player_id in ratings:
+        tournament_service.register_player(tournament.id, player_id)
+    tournament_service.withdraw_player(tournament.id, "u2")
+    tournament_service.start_tournament(tournament.id)
+
+    games = tournament_service.pair_current_round(tournament.id)
+
+    # 4 active players: u1 v u4 and u3 v u5, no bye, and u2 is nowhere.
+    assert {frozenset((g.white_id, g.black_id)) for g in games} == {
+        frozenset(("u1", "u4")), frozenset(("u3", "u5")),
+    }
+
+
 def test_swiss_unknown_player_raises_and_saves_nothing(tournament_service, user_repo, game_repo):
     tournament = started_swiss(tournament_service, user_repo, {"u1": 1500, "u2": 1400})
     stored = tournament_service.get_tournament(tournament.id)

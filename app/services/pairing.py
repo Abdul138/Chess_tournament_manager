@@ -100,8 +100,10 @@ def swiss_pairings(
 
     - player_ids: the active players, in registration order.
     - ratings: each player's rating (used for ranking).
-    - games: every game already played in this tournament (earlier rounds).
-      Games without a result yet are ignored.
+    - games: every game already paired in this tournament (earlier rounds).
+      A game without a result yet gives no points, but still counts as a
+      meeting (no rematch) and for colours. In practice every earlier game
+      has a result, because advance_round requires it.
 
     A bye is returned as (player_id, None), like round_robin_pairings.
     Fewer than 2 players means there is nothing to pair: returns [].
@@ -179,7 +181,7 @@ def swiss_pairings(
 
     for bye_player in bye_choices:
         to_pair = [p for p in ranked if p != bye_player]
-        pairs = _pair_score_groups(to_pair, points, opponents)
+        pairs = _pair_score_groups(to_pair, points, opponents, dead_ends=set())
         if pairs is not None:
             break
     else:
@@ -210,6 +212,7 @@ def _pair_score_groups(
     ranked: list[str],
     points: dict[str, float],
     opponents: dict[str, set[str]],
+    dead_ends: set[tuple[str, ...]],
 ) -> list[tuple[str, str]] | None:
     """Pair an even-sized, ranked list of players without rematches (rules 2 and 3).
 
@@ -218,20 +221,58 @@ def _pair_score_groups(
     How it works ("backtracking"): take the top unpaired player and try
     opponents from the most to the least preferred. For each try, pair the
     rest the same way. If the rest gets stuck, undo the try and use the next
-    opponent. Swiss tournaments are small, so this is quick.
+    opponent.
+
+    dead_ends remembers groups of players that were already found to be
+    impossible to pair, so the same dead end is never explored twice
+    (without it, a hopeless round with many players could take minutes).
     """
     if not ranked:
         return []
+    if tuple(ranked) in dead_ends:
+        return None
+    if _has_odd_island(ranked, opponents):
+        dead_ends.add(tuple(ranked))
+        return None
 
     player, rest = ranked[0], ranked[1:]
     for opponent in _preferred_opponents(player, rest, points):
         if opponent in opponents[player]:
             continue  # rule 3: no rematches
         remaining = [p for p in rest if p != opponent]
-        later_pairs = _pair_score_groups(remaining, points, opponents)
+        later_pairs = _pair_score_groups(remaining, points, opponents, dead_ends)
         if later_pairs is not None:
             return [(player, opponent), *later_pairs]
+    dead_ends.add(tuple(ranked))
     return None
+
+
+def _has_odd_island(players: list[str], opponents: dict[str, set[str]]) -> bool:
+    """Return True if these players can't possibly all be paired.
+
+    Think of each player as an island, with a bridge between two players who
+    haven't met yet (so they are allowed to play). Players you can reach by
+    crossing bridges form one bigger island. Nobody can be paired with
+    someone on a different island, so an island with an odd number of
+    players always leaves someone without an opponent.
+
+    This quick check spots most hopeless cases early, so the backtracking
+    doesn't waste time on them.
+    """
+    unvisited = set(players)
+    while unvisited:
+        start = unvisited.pop()
+        island_size = 1
+        to_visit = [start]
+        while to_visit:
+            current = to_visit.pop()
+            reachable = {p for p in unvisited if p not in opponents[current]}
+            unvisited -= reachable
+            to_visit.extend(reachable)
+            island_size += len(reachable)
+        if island_size % 2 == 1:
+            return True
+    return False
 
 
 def _preferred_opponents(player: str, rest: list[str], points: dict[str, float]) -> list[str]:
@@ -243,7 +284,7 @@ def _preferred_opponents(player: str, rest: list[str], points: dict[str, float])
     out, to drop down to the next group.
 
     Order: the ideal opponent, then the rest of the bottom half, then the
-    top half (nearest first), then everyone else in ranking order.
+    rest of the top half (lowest-ranked first), then everyone else in ranking order.
 
     If the player is alone on their score, they have dropped down from the
     group above, so they play the highest-ranked player below them, which

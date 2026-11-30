@@ -284,30 +284,36 @@ def test_swiss_games_without_a_result_give_no_points():
 # ---------- Colours ----------
 
 def test_swiss_white_goes_to_the_player_with_fewer_whites():
-    players = ids(4)
-    games = [game(1, "u1", "u3", "1-0"), game(1, "u2", "u4", "1-0")]  # u1 and u2 had white
+    players = ids(6)
+    games = [
+        # u1 wins every game with black, black, white (1 white, white last).
+        # u2 wins every game with white, white, black (2 whites, black last).
+        game(1, "u3", "u1", "0-1"), game(1, "u2", "u6", "1-0"), game(1, "u4", "u5", "1/2-1/2"),
+        game(2, "u4", "u1", "0-1"), game(2, "u2", "u5", "1-0"), game(2, "u3", "u6", "1/2-1/2"),
+        game(3, "u1", "u5", "1-0"), game(3, "u4", "u2", "0-1"), game(3, "u6", "u3", "1/2-1/2"),
+    ]
 
     pairs = swiss_pairings(players, flat_ratings(players), games)
 
-    # u1 v u2 (both had white once): equal whites and last colour, board 1 -> higher-ranked white.
-    # u3 v u4 (both had black): same rule, board 2 -> higher-ranked (u3) black.
-    assert pairs == [("u1", "u2"), ("u4", "u3")]
+    # u1 and u2 are alone on 3 points, so they meet on board 1. u1 has had
+    # fewer whites, so u1 is white, even though u2 had black last.
+    assert pairs[0] == ("u1", "u2")
 
 
 def test_swiss_equal_whites_player_who_had_black_last_gets_white():
     players = ids(4)
     games = [
-        game(1, "u1", "u3", "1-0"), game(1, "u4", "u2", "0-1"),  # u1, u2 win
-        game(2, "u2", "u1", "1/2-1/2"), game(2, "u3", "u4", "1/2-1/2"),
+        # u1: black then white. u2: white then black. Both win both games.
+        game(1, "u3", "u1", "0-1"), game(1, "u2", "u4", "1-0"),
+        game(2, "u1", "u4", "1-0"), game(2, "u3", "u2", "0-1"),
     ]
-    # Whites so far: u1 1, u2 1, u3 1, u4 1. Last colour: u1 black, u2 white, u3 white, u4 black.
 
     pairs = swiss_pairings(players, flat_ratings(players), games)
 
-    # u1 (1.5) plays u4 (0.5)? No: by score u1 and u2 lead, but they've met, so
-    # u1 v u4 and u2 v u3. u1 had black last -> white. u3 had white last, u2 had white last:
-    # equal, so board 2 -> higher-ranked (u2) black.
-    assert pairs == [("u1", "u4"), ("u3", "u2")]
+    # Board 1, u1 v u2: one white each, but u2 had black last, so u2 is white
+    # (board alternation alone would have made the higher-ranked u1 white).
+    # Board 2, u3 v u4: u4 has had fewer whites (0 v 2), so u4 is white.
+    assert pairs == [("u2", "u1"), ("u4", "u3")]
 
 
 # ---------- Bad input and impossible rounds ----------
@@ -330,6 +336,19 @@ def test_swiss_raises_when_everyone_already_had_a_bye():
 
     with pytest.raises(ValueError, match="no valid Swiss pairing"):
         swiss_pairings(players, flat_ratings(players), games)
+
+
+def test_swiss_hopeless_round_fails_fast():
+    # 30 players in two halves; everyone has already played everyone in the
+    # other half, so each half (15 players, an odd number) can only play
+    # among itself, and someone in each half is always left over.
+    first = [f"a{n}" for n in range(15)]
+    second = [f"b{n}" for n in range(15)]
+    players = first + second
+    games = [game(1, a, b, "1/2-1/2") for a in first for b in second]
+
+    with pytest.raises(ValueError, match="no valid Swiss pairing"):
+        swiss_pairings(players, flat_ratings(players), games)  # would take minutes without the island check
 
 
 def test_swiss_duplicate_player_ids_raise():
@@ -360,7 +379,9 @@ def play_swiss(players, num_rounds, seed):
 @pytest.mark.parametrize("seed", range(5))
 def test_swiss_whole_tournament_rules(count, seed):
     players = ids(count)
-    num_rounds = min(count - 1 if count % 2 == 0 else count, 5)
+    # At most about half as many rounds as players: with more, a Swiss can
+    # run out of rematch-free pairings, depending on the results.
+    num_rounds = min(count // 2, 5)
 
     games = play_swiss(players, num_rounds, seed)
 
