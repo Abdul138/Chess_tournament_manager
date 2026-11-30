@@ -18,7 +18,8 @@ Lifecycle covered so far:
       +---------------+------------------+-->  cancelled
 
 The organizer can also cancel a tournament at any point before it is
-finished (cancel_tournament). Cancelling is final.
+finished (cancel_tournament). Cancelling is final. A draft made by mistake
+can instead be deleted completely (delete_tournament).
 
 Players can register and withdraw only while registration is open.
 
@@ -354,3 +355,22 @@ class TournamentService:
         tournament.status = TournamentStatus.CANCELLED
         self.repository.update(tournament)
         return tournament
+
+    def delete_tournament(self, tournament_id: str) -> None:
+        """Permanently delete a draft tournament (e.g. one made by mistake).
+
+        Decided in issue #19: only drafts can be deleted. Once registration
+        has opened, the tournament has to be cancelled instead, so there is
+        still a record of it. A draft has no players or games yet (players
+        can only register once registration is open), so nothing else needs
+        cleaning up.
+
+        Raises ValueError if the tournament doesn't exist or isn't a draft.
+        """
+        tournament = self.get_tournament(tournament_id)
+        if tournament.status != TournamentStatus.DRAFT:
+            raise ValueError(
+                f"cannot delete: tournament is {tournament.status.value!r}, "
+                "only drafts can be deleted (use cancel_tournament instead)"
+            )
+        self.repository.delete(tournament.id)

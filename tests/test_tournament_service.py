@@ -881,3 +881,43 @@ def test_no_round_actions_after_cancelling(tournament_service, game_repo):
     with pytest.raises(ValueError, match="cannot pair round"):
         tournament_service.pair_current_round(tournament.id)
     assert game_repo.get_by_id(games[0].id).result is None
+
+
+# ---------- delete_tournament ----------
+
+def test_delete_draft_removes_it(tournament_service, tournament_repo):
+    # Decided in #19: a draft made by mistake can be deleted permanently.
+    draft = create_round_robin(tournament_service)
+    other = create_round_robin(tournament_service)
+
+    tournament_service.delete_tournament(draft.id)
+
+    assert tournament_repo.get_by_id(draft.id) is None
+    assert tournament_repo.load_all() == [other]
+
+
+def make_finished(service):
+    tournament = started_with_players(service, ["u1", "u2"])
+    complete_current_round(service, tournament.id)
+    return service.finish_tournament(tournament.id)
+
+
+def make_cancelled(service):
+    tournament = create_round_robin(service)
+    return service.cancel_tournament(tournament.id)
+
+
+@pytest.mark.parametrize("make", [open_tournament, make_started, make_finished, make_cancelled])
+def test_delete_non_draft_raises_and_keeps_it(tournament_service, tournament_repo, make):
+    # Decided in #19: once registration opens, cancel instead of deleting.
+    tournament = make(tournament_service)
+
+    with pytest.raises(ValueError, match="only drafts can be deleted"):
+        tournament_service.delete_tournament(tournament.id)
+
+    assert tournament_repo.get_by_id(tournament.id) == tournament
+
+
+def test_delete_unknown_tournament_raises(tournament_service):
+    with pytest.raises(ValueError, match="no tournament"):
+        tournament_service.delete_tournament("missing")

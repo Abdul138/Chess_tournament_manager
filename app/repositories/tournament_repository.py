@@ -29,3 +29,15 @@ class TournamentRepository(BaseRepository[Tournament]):
                 self.save_all(tournaments)
                 return
         raise ValueError(f"no tournament with id {tournament.id!r}")
+
+    def delete(self, tournament_id: str) -> None:
+        """Remove the stored tournament with this id, permanently.
+
+        Raises ValueError, and changes nothing, if there is no tournament
+        with that id.
+        """
+        tournaments = self.load_all()
+        remaining = [t for t in tournaments if t.id != tournament_id]
+        if len(remaining) == len(tournaments):
+            raise ValueError(f"no tournament with id {tournament_id!r}")
+        self.save_all(remaining)

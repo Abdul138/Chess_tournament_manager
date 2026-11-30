@@ -90,3 +90,25 @@ def test_add_refuses_duplicate_id_and_saves_nothing(tournament_repo):
         tournament_repo.add(make_tournament("t1", name="Copy"))
 
     assert tournament_repo.load_all() == [original]
+
+
+# ---------- delete (issue #19) ----------
+
+def test_delete_removes_only_that_tournament(tournament_repo):
+    keep = make_tournament("t2", name="Spring Open")
+    tournament_repo.save_all([make_tournament("t1"), keep])
+
+    tournament_repo.delete("t1")
+
+    assert tournament_repo.load_all() == [keep]
+    assert tournament_repo.get_by_id("t1") is None
+
+
+def test_delete_missing_tournament_raises_and_changes_nothing(tournament_repo):
+    stored = [make_tournament("t1")]
+    tournament_repo.save_all(stored)
+
+    with pytest.raises(ValueError, match="no tournament"):
+        tournament_repo.delete("nope")
+
+    assert tournament_repo.load_all() == stored
