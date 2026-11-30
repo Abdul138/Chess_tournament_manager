@@ -108,3 +108,32 @@ def test_update_missing_game_raises(game_repo):
 
     # Nothing was changed.
     assert game_repo.load_all() == [make_game("g1")]
+
+
+# ---------- Duplicate ids (issue #22) ----------
+
+def test_add_refuses_duplicate_id_and_saves_nothing(game_repo):
+    original = make_game("g1")
+    game_repo.add(original)
+
+    with pytest.raises(ValueError, match="already taken"):
+        game_repo.add(make_game("g1", round=2))
+
+    assert game_repo.load_all() == [original]
+
+
+def test_add_many_refuses_id_already_stored_and_saves_nothing(game_repo):
+    original = make_game("g1")
+    game_repo.add(original)
+
+    with pytest.raises(ValueError, match="already taken"):
+        game_repo.add_many([make_game("g2"), make_game("g1", round=2)])
+
+    assert game_repo.load_all() == [original]
+
+
+def test_add_many_refuses_same_id_twice_in_one_batch(game_repo):
+    with pytest.raises(ValueError, match="already taken"):
+        game_repo.add_many([make_game("g1"), make_game("g1", round=2)])
+
+    assert game_repo.load_all() == []

@@ -28,18 +28,17 @@ class GameRepository(BaseRepository[Game]):
             if game.tournament_id == tournament_id and (round is None or game.round == round)
         ]
 
-    def add(self, game: Game) -> None:
-        games = self.load_all()
-        games.append(game)
-        self.save_all(games)
-
     def add_many(self, games: list[Game]) -> None:
         """Save several new games with a single write to the file.
 
         Used when pairing a round: either all of the round's games are
         saved, or (if writing fails) none of them are.
+
+        Raises ValueError, and saves nothing, if any game's id is already
+        stored or appears twice in games.
         """
         all_games = self.load_all()
+        self._check_new_ids(all_games, games)
         all_games.extend(games)
         self.save_all(all_games)
 

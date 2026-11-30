@@ -78,3 +78,15 @@ def test_update_missing_tournament_raises(tournament_repo):
 
     # Nothing was changed.
     assert tournament_repo.load_all() == [make_tournament("t1")]
+
+
+# ---------- Duplicate ids (issue #22) ----------
+
+def test_add_refuses_duplicate_id_and_saves_nothing(tournament_repo):
+    original = make_tournament("t1")
+    tournament_repo.add(original)
+
+    with pytest.raises(ValueError, match="already taken"):
+        tournament_repo.add(make_tournament("t1", name="Copy"))
+
+    assert tournament_repo.load_all() == [original]

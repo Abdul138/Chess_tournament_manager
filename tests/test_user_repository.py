@@ -1,3 +1,5 @@
+import pytest
+
 from app.config import DATA_DIR
 from app.models import User
 from app.repositories.user_repository import UserRepository
@@ -51,3 +53,43 @@ def test_get_by_username_missing_returns_none(user_repo):
     user_repo.save_all([make_user("u1", "magnus")])
 
     assert user_repo.get_by_username("nope") is None
+
+
+# ---------- Case-insensitive usernames (issue #22) ----------
+
+def test_get_by_username_ignores_case_and_keeps_stored_spelling(user_repo):
+    user_repo.save_all([make_user("u1", "Magnus")])
+
+    found = user_repo.get_by_username("mAGNUS")
+
+    assert found == make_user("u1", "Magnus")
+    assert found.username == "Magnus"
+
+
+# ---------- Refusing duplicates (issue #22) ----------
+
+def test_add_refuses_duplicate_id_and_saves_nothing(user_repo):
+    original = make_user("u1", "magnus")
+    user_repo.add(original)
+
+    with pytest.raises(ValueError, match="id 'u1' is already taken"):
+        user_repo.add(make_user("u1", "hikaru"))
+
+    assert user_repo.load_all() == [original]
+
+
+@pytest.mark.parametrize("username", ["Magnus", "magnus", "MAGNUS"])
+def test_add_refuses_taken_username_ignoring_case(user_repo, username):
+    original = make_user("u1", "Magnus")
+    user_repo.add(original)
+
+    with pytest.raises(ValueError, match="username .* is already taken"):
+        user_repo.add(make_user("u2", username))
+
+    assert user_repo.load_all() == [original]
+
+
+def test_add_keeps_username_capitalization(user_repo):
+    user_repo.add(make_user("u1", "MagnusC"))
+
+    assert user_repo.load_all()[0].username == "MagnusC"

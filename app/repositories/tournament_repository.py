@@ -17,11 +17,6 @@ class TournamentRepository(BaseRepository[Tournament]):
                 return tournament
         return None
 
-    def add(self, tournament: Tournament) -> None:
-        tournaments = self.load_all()
-        tournaments.append(tournament)
-        self.save_all(tournaments)
-
     def update(self, tournament: Tournament) -> None:
         """Replace the stored tournament that has the same id.
 
