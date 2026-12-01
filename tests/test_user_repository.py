@@ -93,3 +93,9 @@ def test_add_keeps_username_capitalization(user_repo):
     user_repo.add(make_user("u1", "MagnusC"))
 
     assert user_repo.load_all()[0].username == "MagnusC"
+
+
+def test_user_repository_has_no_public_update():
+    # BaseRepository only offers a protected _replace helper. Users can't be
+    # updated yet, so UserRepository must not expose an update method.
+    assert not hasattr(UserRepository, "update")

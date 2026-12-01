@@ -11,12 +11,6 @@ class UserRepository(BaseRepository[User]):
     def __init__(self, file_path: Path = DATA_DIR / "users.json") -> None:
         super().__init__(file_path, User)
 
-    def get_by_id(self, user_id: str) -> User | None:
-        for user in self.load_all():
-            if user.id == user_id:
-                return user
-        return None
-
     def get_by_username(self, username: str) -> User | None:
         """Find a user by username, ignoring upper/lower case.
 

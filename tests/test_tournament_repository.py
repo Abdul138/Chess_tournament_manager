@@ -73,7 +73,7 @@ def test_update_replaces_matching_tournament(tournament_repo):
 def test_update_missing_tournament_raises(tournament_repo):
     tournament_repo.save_all([make_tournament("t1")])
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^no tournament with id 'nope'$"):
         tournament_repo.update(make_tournament("nope"))
 
     # Nothing was changed.

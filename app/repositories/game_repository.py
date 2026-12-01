@@ -11,12 +11,6 @@ class GameRepository(BaseRepository[Game]):
     def __init__(self, file_path: Path = DATA_DIR / "games.json") -> None:
         super().__init__(file_path, Game)
 
-    def get_by_id(self, game_id: str) -> Game | None:
-        for game in self.load_all():
-            if game.id == game_id:
-                return game
-        return None
-
     def list_by_tournament(self, tournament_id: str, round: int | None = None) -> list[Game]:
         """Return the games of one tournament, in the order they were saved.
 
@@ -47,10 +41,4 @@ class GameRepository(BaseRepository[Game]):
 
         Raises ValueError if there is no game with that id.
         """
-        games = self.load_all()
-        for index, existing in enumerate(games):
-            if existing.id == game.id:
-                games[index] = game
-                self.save_all(games)
-                return
-        raise ValueError(f"no game with id {game.id!r}")
+        self._replace(game)
