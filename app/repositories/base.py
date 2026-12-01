@@ -35,6 +35,34 @@ class BaseRepository[T: BaseModel]:
         data = [item.model_dump(mode="json") for item in items]
         self.file_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
+    # ---------- Finding and replacing items ----------
+
+    def get_by_id(self, item_id: str) -> T | None:
+        """Return the stored item with this id, or None if there isn't one."""
+        for item in self.load_all():
+            if item.id == item_id:
+                return item
+        return None
+
+    def _replace(self, item: T) -> None:
+        """Replace the stored item that has the same id, keeping its position.
+
+        Raises ValueError, and changes nothing, if no stored item has that id.
+
+        The leading underscore marks this as a helper for subclasses: a
+        repository that should allow updates (tournaments, games) exposes a
+        public `update` method that calls it, and one that shouldn't (users,
+        for now) simply doesn't.
+        """
+        items = self.load_all()
+        for index, existing in enumerate(items):
+            if existing.id == item.id:
+                items[index] = item
+                self.save_all(items)
+                return
+        # e.g. "no tournament with id 't9'" (the model's class name, lowercased).
+        raise ValueError(f"no {self.model.__name__.lower()} with id {item.id!r}")
+
     # ---------- Adding new items ----------
 
     @staticmethod

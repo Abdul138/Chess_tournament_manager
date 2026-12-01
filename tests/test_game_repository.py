@@ -103,7 +103,7 @@ def test_update_records_result(game_repo):
 def test_update_missing_game_raises(game_repo):
     game_repo.save_all([make_game("g1")])
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^no game with id 'nope'$"):
         game_repo.update(make_game("nope"))
 
     # Nothing was changed.
