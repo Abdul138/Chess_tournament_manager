@@ -39,7 +39,8 @@ from uuid import uuid4
 from app.models import Game, Tournament, TournamentStatus
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
-from app.services.pairing import round_robin_pairings
+from app.repositories.user_repository import UserRepository
+from app.services.pairing import round_robin_pairings, swiss_pairings
 from app.services.standings import Standing, calculate_standings
 
 MIN_PLAYERS_TO_START = 2
@@ -56,12 +57,16 @@ class TournamentService:
         self,
         repository: TournamentRepository | None = None,
         game_repository: GameRepository | None = None,
+        user_repository: UserRepository | None = None,
     ) -> None:
         # self.repository is the tournament repository; self.game_repository
-        # stores the games. Tests pass in repositories that write to a temporary folder.
-        # Without them, the real data/tournaments.json and data/games.json are used.
+        # stores the games; self.user_repository is only read, for the
+        # players' ratings (Swiss pairing). Tests pass in repositories that
+        # write to a temporary folder. Without them, the real
+        # data/tournaments.json, data/games.json and data/users.json are used.
         self.repository = repository or TournamentRepository()
         self.game_repository = game_repository or GameRepository()
+        self.user_repository = user_repository or UserRepository()
 
     # ---------- Helpers ----------
 
@@ -214,24 +219,32 @@ class TournamentService:
     def pair_current_round(self, tournament_id: str) -> list[Game]:
         """Create and save the games for the tournament's current round.
 
-        Each pair from round_robin_pairings becomes one Game with no result
-        yet. A bye is saved as black_id=None and result="bye", as the Game
-        model requires. Returns the new games in board order.
+        Round robin uses round_robin_pairings. Swiss uses swiss_pairings,
+        which looks at the results of the earlier rounds and the players'
+        ratings (loaded from the user repository).
 
-        Raises ValueError if the tournament isn't in progress, isn't a round
-        robin (Swiss pairing isn't built yet), or the current round already
-        has games (pairing twice would create duplicate games).
+        Each pair becomes one Game with no result yet. A bye is saved as
+        black_id=None and result="bye", as the Game model requires. Returns
+        the new games in board order.
+
+        Raises ValueError if the tournament isn't in progress, the current
+        round already has games (pairing twice would create duplicate
+        games), or (Swiss only) a player isn't a known user or no valid
+        pairing exists.
         """
         tournament = self.get_tournament(tournament_id)
         self._require_status(tournament, TournamentStatus.IN_PROGRESS, "pair round")
-        if tournament.format != "round_robin":
-            raise ValueError(f"cannot pair round: {tournament.format} pairing is not supported yet")
         round_number = tournament.current_round
         if self.game_repository.list_by_tournament(tournament.id, round=round_number):
             raise ValueError(f"round {round_number} has already been paired")
 
-        # round_robin_pairings leaves out withdrawn players itself.
-        pairs = round_robin_pairings(tournament.player_ids, round_number, tournament.withdrawn_ids)
+        if tournament.format == "swiss":
+            pairs = self._swiss_pairs(tournament)
+        else:
+            # round_robin_pairings leaves out withdrawn players itself.
+            pairs = round_robin_pairings(
+                tournament.player_ids, round_number, tournament.withdrawn_ids
+            )
         games = [
             Game(
                 id=uuid4().hex,
@@ -246,6 +259,18 @@ class TournamentService:
         # One write for the whole round, so it can't end up half-saved.
         self.game_repository.add_many(games)
         return games
+
+    def _swiss_pairs(self, tournament: Tournament) -> list[tuple[str, str | None]]:
+        """Load what swiss_pairings needs (ratings and earlier games) and call it."""
+        # Read users.json once, not once per player.
+        all_ratings = {user.id: user.rating for user in self.user_repository.load_all()}
+        ratings = {}
+        for player_id in tournament.active_player_ids:
+            if player_id not in all_ratings:
+                raise ValueError(f"cannot pair round: no user with id {player_id!r}")
+            ratings[player_id] = all_ratings[player_id]
+        games = self.game_repository.list_by_tournament(tournament.id)
+        return swiss_pairings(tournament.active_player_ids, ratings, games)
 
     def record_result(self, game_id: str, result: str) -> Game:
         """Enter (or correct) the result of a game and save it.
@@ -291,10 +316,6 @@ class TournamentService:
         Raises ValueError if the tournament isn't in progress, the current
         round is already the last one, or the current round hasn't been
         paired or still has games without a result.
-
-        Only round robin can reach this for now: Swiss rounds can't be paired
-        yet, so a Swiss round can never be complete and a Swiss tournament is
-        always refused.
         """
         tournament = self.get_tournament(tournament_id)
         self._require_status(tournament, TournamentStatus.IN_PROGRESS, "advance round")

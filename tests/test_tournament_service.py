@@ -1,8 +1,9 @@
 import pytest
 
-from app.models import TournamentStatus
+from app.models import TournamentStatus, User
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
+from app.repositories.user_repository import UserRepository
 from app.services.pairing import round_robin_pairings
 from app.services.tournament_service import TournamentService
 
@@ -42,6 +43,10 @@ def test_default_repository_uses_real_data_folder():
 
 def test_default_game_repository_uses_real_data_folder():
     assert TournamentService().game_repository.file_path == GameRepository().file_path
+
+
+def test_default_user_repository_uses_real_data_folder():
+    assert TournamentService().user_repository.file_path == UserRepository().file_path
 
 
 # ---------- create_tournament ----------
@@ -425,21 +430,6 @@ def test_pair_before_start_raises(tournament_service, game_repo, make):
     tournament = make(tournament_service)
 
     with pytest.raises(ValueError, match="cannot pair round"):
-        tournament_service.pair_current_round(tournament.id)
-
-    assert game_repo.load_all() == []
-
-
-def test_pair_swiss_raises(tournament_service, game_repo):
-    tournament = tournament_service.create_tournament(
-        name="Open", organizer_id="o1", format="swiss", max_players=4, num_rounds=3,
-    )
-    tournament_service.open_registration(tournament.id)
-    tournament_service.register_player(tournament.id, "u1")
-    tournament_service.register_player(tournament.id, "u2")
-    tournament_service.start_tournament(tournament.id)
-
-    with pytest.raises(ValueError, match="swiss pairing is not supported"):
         tournament_service.pair_current_round(tournament.id)
 
     assert game_repo.load_all() == []
@@ -921,3 +911,112 @@ def test_delete_non_draft_raises_and_keeps_it(tournament_service, tournament_rep
 def test_delete_unknown_tournament_raises(tournament_service):
     with pytest.raises(ValueError, match="no tournament"):
         tournament_service.delete_tournament("missing")
+
+
+# ---------- Swiss tournaments (issue #29) ----------
+
+def started_swiss(service, user_repo, ratings, num_rounds=3):
+    """Save a user for each rating, then create, fill and start a Swiss tournament.
+
+    ratings maps player id to rating; players register in that order.
+    """
+    for player_id, rating in ratings.items():
+        user_repo.add(User(id=player_id, username=player_id, password_hash="x",
+                           role="player", rating=rating))
+    tournament = service.create_tournament(
+        name="Club Swiss", organizer_id="o1", format="swiss",
+        max_players=len(ratings), num_rounds=num_rounds,
+    )
+    service.open_registration(tournament.id)
+    for player_id in ratings:
+        service.register_player(tournament.id, player_id)
+    return service.start_tournament(tournament.id)
+
+
+def test_swiss_round_one_pairs_top_half_against_bottom_half(tournament_service, user_repo, game_repo):
+    ratings = {"u1": 1500, "u2": 1800, "u3": 1200, "u4": 2000}  # ranked u4, u2, u1, u3
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+
+    games = tournament_service.pair_current_round(tournament.id)
+
+    # Board 1: u4 v u1 (higher-ranked white); board 2: u2 v u3 (higher-ranked black).
+    assert [(g.white_id, g.black_id) for g in games] == [("u4", "u1"), ("u3", "u2")]
+    assert all(g.round == 1 and g.result is None for g in games)
+    assert game_repo.list_by_tournament(tournament.id) == games
+
+
+def test_swiss_odd_count_saves_a_bye(tournament_service, user_repo):
+    ratings = {"u1": 1500, "u2": 1400, "u3": 1300}
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+
+    games = tournament_service.pair_current_round(tournament.id)
+
+    bye = games[-1]
+    assert (bye.white_id, bye.black_id, bye.result) == ("u3", None, "bye")
+
+
+def test_swiss_round_two_uses_round_one_results(tournament_service, user_repo):
+    ratings = {"u1": 2000, "u2": 1900, "u3": 1800, "u4": 1700}
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+    for game in tournament_service.pair_current_round(tournament.id):
+        # Round 1 is u1 v u3 and u2 v u4: let the lower-rated players win.
+        lower_rated_won = "0-1" if ratings[game.white_id] > ratings[game.black_id] else "1-0"
+        tournament_service.record_result(game.id, lower_rated_won)
+    tournament_service.advance_round(tournament.id)
+
+    games = tournament_service.pair_current_round(tournament.id)
+
+    # Winners (u3, u4) meet, and losers (u1, u2) meet.
+    assert {frozenset((g.white_id, g.black_id)) for g in games} == {
+        frozenset(("u3", "u4")), frozenset(("u1", "u2")),
+    }
+    assert all(g.round == 2 for g in games)
+
+
+def test_swiss_full_tournament_can_be_finished(tournament_service, user_repo, game_repo):
+    ratings = {f"u{n}": 1000 + 10 * n for n in range(1, 6)}  # 5 players, 3 rounds
+    tournament = started_swiss(tournament_service, user_repo, ratings, num_rounds=3)
+
+    play_all_rounds(tournament_service, tournament)
+    finished = tournament_service.finish_tournament(tournament.id)
+
+    assert finished.status == TournamentStatus.FINISHED
+    games = game_repo.list_by_tournament(tournament.id)
+    pairs = [frozenset((g.white_id, g.black_id)) for g in games if g.black_id is not None]
+    assert len(pairs) == len(set(pairs))  # no rematches
+    byes = [g.white_id for g in games if g.black_id is None]
+    assert len(byes) == 3 and len(set(byes)) == 3  # one bye per round, never twice
+
+
+def test_swiss_withdrawn_player_is_not_paired(tournament_service, user_repo):
+    ratings = {"u1": 1500, "u2": 1400, "u3": 1300, "u4": 1200, "u5": 1100}
+    for player_id, rating in ratings.items():
+        user_repo.add(User(id=player_id, username=player_id, password_hash="x",
+                           role="player", rating=rating))
+    tournament = tournament_service.create_tournament(
+        name="Club Swiss", organizer_id="o1", format="swiss", max_players=5, num_rounds=2,
+    )
+    tournament_service.open_registration(tournament.id)
+    for player_id in ratings:
+        tournament_service.register_player(tournament.id, player_id)
+    tournament_service.withdraw_player(tournament.id, "u2")
+    tournament_service.start_tournament(tournament.id)
+
+    games = tournament_service.pair_current_round(tournament.id)
+
+    # 4 active players: u1 v u4 and u3 v u5, no bye, and u2 is nowhere.
+    assert {frozenset((g.white_id, g.black_id)) for g in games} == {
+        frozenset(("u1", "u4")), frozenset(("u3", "u5")),
+    }
+
+
+def test_swiss_unknown_player_raises_and_saves_nothing(tournament_service, user_repo, game_repo):
+    tournament = started_swiss(tournament_service, user_repo, {"u1": 1500, "u2": 1400})
+    stored = tournament_service.get_tournament(tournament.id)
+    stored.player_ids.append("ghost")  # registered, but not a real user
+    tournament_service.repository.update(stored)
+
+    with pytest.raises(ValueError, match="no user with id 'ghost'"):
+        tournament_service.pair_current_round(tournament.id)
+
+    assert game_repo.load_all() == []
