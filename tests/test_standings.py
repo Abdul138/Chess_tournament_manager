@@ -1,7 +1,7 @@
 import pytest
 
 from app.models import Game
-from app.services.standings import Standing, calculate_standings
+from app.services.standings import Standing, calculate_standings, total_points
 
 
 # ---------- Helpers ----------
@@ -59,6 +59,30 @@ def test_bye_is_not_a_win_and_adds_no_sonneborn_berger():
     assert rows["a"].wins == 1  # only the real game, not the bye
     assert rows["a"].sonneborn_berger == 1  # b's 1 point; the bye adds nothing
     assert rows["b"].sonneborn_berger == 0  # b's only real game was a loss
+
+
+def test_total_points_adds_up_wins_draws_and_byes():
+    games = [
+        game("a", "b", "1-0"),
+        game("b", "c", "1/2-1/2", round=2),
+        game("c", None, "bye", round=3),
+        game("a", "c", None, round=3),  # not played yet: no points
+    ]
+
+    points = total_points(games)
+
+    assert dict(points) == {"a": 1.0, "b": 0.5, "c": 1.5}
+
+
+def test_total_points_gives_zero_to_players_without_points():
+    points = total_points([game("a", "b", "1-0")])
+
+    assert points["b"] == 0.0  # lost
+    assert points["z"] == 0.0  # never played
+
+
+def test_total_points_of_no_games_is_empty():
+    assert dict(total_points([])) == {}
 
 
 def test_unplayed_games_are_ignored():

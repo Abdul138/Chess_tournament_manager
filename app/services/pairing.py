@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 
 from app.models import Game
-from app.services.standings import BYE_POINTS, RESULT_POINTS
+from app.services.standings import total_points
 
 
 def round_robin_pairings(
@@ -141,27 +141,24 @@ def swiss_pairings(
         return []
 
     # ---------- What happened so far ----------
-    points: dict[str, float] = defaultdict(float)
+    # Points use the same scoring as the standings (see standings.py).
+    points = total_points(games)
     opponents: dict[str, set[str]] = defaultdict(set)
     had_bye: set[str] = set()
     whites: dict[str, int] = defaultdict(int)
     last_colour: dict[str, str] = {}  # "white" or "black" in the player's latest game
 
+    # Earlier games count as meetings and for colours even before they have
+    # a result, so this loop looks at every game, played or not.
     for game in sorted(games, key=lambda g: g.round):
         if game.black_id is None:
             had_bye.add(game.white_id)
-            if game.result == "bye":
-                points[game.white_id] += BYE_POINTS
             continue
         opponents[game.white_id].add(game.black_id)
         opponents[game.black_id].add(game.white_id)
         whites[game.white_id] += 1
         last_colour[game.white_id] = "white"
         last_colour[game.black_id] = "black"
-        if game.result is not None:
-            white_points, black_points = RESULT_POINTS[game.result]
-            points[game.white_id] += white_points
-            points[game.black_id] += black_points
 
     # ---------- Rule 1: ranking ----------
     registration_order = {player_id: index for index, player_id in enumerate(player_ids)}
