@@ -42,6 +42,28 @@ RESULT_POINTS = {
 BYE_POINTS = 1.0
 
 
+def total_points(games: list[Game]) -> defaultdict[str, float]:
+    """Add up each player's points from the games (win 1, draw 0.5, loss 0, bye 1).
+
+    Games with no result yet give no points. This is the one place the
+    scoring rule is written down: the standings and Swiss pairing both use it.
+
+    Returns a defaultdict, so a player who hasn't scored (or hasn't played
+    at all) simply has 0.0 points.
+    """
+    points: defaultdict[str, float] = defaultdict(float)
+    for game in games:
+        if game.result is None:
+            continue  # not played yet
+        if game.result == "bye":
+            points[game.white_id] += BYE_POINTS
+            continue
+        white_points, black_points = RESULT_POINTS[game.result]
+        points[game.white_id] += white_points
+        points[game.black_id] += black_points
+    return points
+
+
 @dataclass(frozen=True)
 class Standing:
     """One row of the standings table.
@@ -72,21 +94,17 @@ def calculate_standings(player_ids: list[str], games: list[Game]) -> list[Standi
         raise ValueError("player ids must be unique")
 
     # ---------- Collect each player's results ----------
-    points: dict[str, float] = defaultdict(float)
+    points = total_points(games)
     wins: dict[str, int] = defaultdict(int)
     # (player, opponent, points the player scored) for every played game.
-    # Each game appears twice, once from each player's side.
+    # Each game appears twice, once from each player's side. Byes and
+    # unplayed games are not games against anyone, so they're skipped here.
     played: list[tuple[str, str, float]] = []
 
     for game in games:
-        if game.result is None:
-            continue  # not played yet
-        if game.result == "bye":
-            points[game.white_id] += BYE_POINTS
-            continue
+        if game.result not in RESULT_POINTS:
+            continue  # a bye, or not played yet
         white_points, black_points = RESULT_POINTS[game.result]
-        points[game.white_id] += white_points
-        points[game.black_id] += black_points
         played.append((game.white_id, game.black_id, white_points))
         played.append((game.black_id, game.white_id, black_points))
         if white_points == 1.0:

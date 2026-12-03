@@ -270,6 +270,21 @@ def test_swiss_bye_skips_players_who_already_had_one():
     assert as_sets(pairs) == {frozenset(("u1", "u3"))}
 
 
+def test_swiss_ranking_counts_a_bye_as_one_point_and_a_draw_as_half():
+    players = ids(5)
+    # After round 1: u2 (bye) and u3 (win) on 1, u4 and u5 (draw) on 1/2, u1 on 0.
+    games = [game(1, "u1", "u3", "0-1"), game(1, "u4", "u5", "1/2-1/2"), game(1, "u2", None, "bye")]
+
+    pairs = swiss_pairings(players, flat_ratings(players), games)
+
+    # u1 is last, so u1 gets the bye. u2 v u3 would leave u4 v u5, a rematch,
+    # so u2 plays the next best opponent (u4) and u3 plays u5.
+    # (If the bye gave no point, u2 would be ranked down with u1 and the
+    # pairs would be u3 v u4 and u2 v u5.)
+    assert pairs[-1] == ("u1", None)
+    assert as_sets(pairs) == {frozenset(("u2", "u4")), frozenset(("u3", "u5"))}
+
+
 def test_swiss_games_without_a_result_give_no_points():
     players = ids(4)
     games = [game(1, "u1", "u3", None), game(1, "u4", "u2", None)]
