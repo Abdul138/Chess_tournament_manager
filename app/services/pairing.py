@@ -157,7 +157,7 @@ def swiss_pairings(
     bye_player, pairs = _pick_bye_and_pair(ranked, points, history)
 
     # ---------- Rule 5: colours ----------
-    result = _assign_colours(pairs, ranked, history)
+    result: list[tuple[str, str | None]] = [*_assign_colours(pairs, ranked, history)]
     if bye_player is not None:
         result.append((bye_player, None))
     return result
