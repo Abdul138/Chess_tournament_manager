@@ -8,6 +8,7 @@ Two formats:
 
 from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from app.models import Game
 from app.services.standings import total_points
@@ -143,22 +144,7 @@ def swiss_pairings(
     # ---------- What happened so far ----------
     # Points use the same scoring as the standings (see standings.py).
     points = total_points(games)
-    opponents: dict[str, set[str]] = defaultdict(set)
-    had_bye: set[str] = set()
-    whites: dict[str, int] = defaultdict(int)
-    last_colour: dict[str, str] = {}  # "white" or "black" in the player's latest game
-
-    # Earlier games count as meetings and for colours even before they have
-    # a result, so this loop looks at every game, played or not.
-    for game in sorted(games, key=lambda g: g.round):
-        if game.black_id is None:
-            had_bye.add(game.white_id)
-            continue
-        opponents[game.white_id].add(game.black_id)
-        opponents[game.black_id].add(game.white_id)
-        whites[game.white_id] += 1
-        last_colour[game.white_id] = "white"
-        last_colour[game.black_id] = "black"
+    history = _read_history(games)
 
     # ---------- Rule 1: ranking ----------
     registration_order = {player_id: index for index, player_id in enumerate(player_ids)}
@@ -166,31 +152,91 @@ def swiss_pairings(
         player_ids,
         key=lambda p: (-points[p], -ratings[p], registration_order[p]),
     )
-    rank = {player_id: index for index, player_id in enumerate(ranked)}
 
-    # ---------- Rule 4: who gets the bye ----------
-    # Try the lowest-ranked player without a bye first. If the others then
-    # can't be paired without rematches, try the next one up.
+    # ---------- Rules 2, 3 and 4: bye and pairs ----------
+    bye_player, pairs = _pick_bye_and_pair(ranked, points, history)
+
+    # ---------- Rule 5: colours ----------
+    result = _assign_colours(pairs, ranked, history)
+    if bye_player is not None:
+        result.append((bye_player, None))
+    return result
+
+
+@dataclass
+class _History:
+    """What the earlier games tell us about each player (see _read_history)."""
+
+    opponents: defaultdict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+    had_bye: set[str] = field(default_factory=set)
+    whites: defaultdict[str, int] = field(default_factory=lambda: defaultdict(int))
+    # "white" or "black" in the player's latest game (byes don't count).
+    last_colour: dict[str, str] = field(default_factory=dict)
+
+
+def _read_history(games: list[Game]) -> _History:
+    """Collect who has met whom, who had a bye, and each player's colours.
+
+    Earlier games count as meetings and for colours even before they have
+    a result, so this looks at every game, played or not.
+    """
+    history = _History()
+    for game in sorted(games, key=lambda g: g.round):
+        if game.black_id is None:
+            history.had_bye.add(game.white_id)
+            continue
+        history.opponents[game.white_id].add(game.black_id)
+        history.opponents[game.black_id].add(game.white_id)
+        history.whites[game.white_id] += 1
+        history.last_colour[game.white_id] = "white"
+        history.last_colour[game.black_id] = "black"
+    return history
+
+
+def _pick_bye_and_pair(
+    ranked: list[str],
+    points: dict[str, float],
+    history: _History,
+) -> tuple[str | None, list[tuple[str, str]]]:
+    """Choose the bye (rule 4) and pair everyone else (rules 2 and 3).
+
+    Returns (bye_player, pairs). bye_player is None when the number of
+    players is even. Each pair is (higher_ranked, lower_ranked).
+
+    Tries the lowest-ranked player without a bye first. If the others then
+    can't be paired without rematches, it tries the next one up. Raises
+    ValueError if no choice works.
+    """
     if len(ranked) % 2 == 0:
         bye_choices: list[str | None] = [None]
     else:
-        bye_choices = [p for p in reversed(ranked) if p not in had_bye]
+        bye_choices = [p for p in reversed(ranked) if p not in history.had_bye]
 
     for bye_player in bye_choices:
         to_pair = [p for p in ranked if p != bye_player]
-        pairs = _pair_score_groups(to_pair, points, opponents, dead_ends=set())
+        pairs = _pair_score_groups(to_pair, points, history.opponents, dead_ends=set())
         if pairs is not None:
-            break
-    else:
-        raise ValueError(
-            "no valid Swiss pairing: every option would mean a rematch or a second bye"
-        )
+            return bye_player, pairs
+    raise ValueError(
+        "no valid Swiss pairing: every option would mean a rematch or a second bye"
+    )
 
-    # ---------- Rule 5: colours ----------
-    # Board order: the pair with the highest-ranked player is board 1.
-    pairs.sort(key=lambda pair: rank[pair[0]])
-    result: list[tuple[str, str | None]] = []
-    for board, (higher, lower) in enumerate(pairs, start=1):
+
+def _assign_colours(
+    pairs: list[tuple[str, str]],
+    ranked: list[str],
+    history: _History,
+) -> list[tuple[str, str]]:
+    """Put the pairs in board order and decide who is white (rule 5).
+
+    Board 1 is the pair with the highest-ranked player. Returns
+    (white_id, black_id) pairs.
+    """
+    rank = {player_id: index for index, player_id in enumerate(ranked)}
+    whites, last_colour = history.whites, history.last_colour
+    in_board_order = sorted(pairs, key=lambda pair: rank[pair[0]])
+    result: list[tuple[str, str]] = []
+    for board, (higher, lower) in enumerate(in_board_order, start=1):
         if whites[higher] != whites[lower]:
             higher_is_white = whites[higher] < whites[lower]
         elif last_colour.get(higher) != last_colour.get(lower):
@@ -199,9 +245,6 @@ def swiss_pairings(
         else:
             higher_is_white = board % 2 == 1
         result.append((higher, lower) if higher_is_white else (lower, higher))
-
-    if bye_player is not None:
-        result.append((bye_player, None))
     return result
 
 

@@ -331,6 +331,19 @@ def test_swiss_equal_whites_player_who_had_black_last_gets_white():
     assert pairs == [("u2", "u1"), ("u4", "u3")]
 
 
+def test_swiss_player_with_only_a_bye_so_far_gives_white_to_opponent_who_had_black():
+    players = ids(3)
+    # Round 1: u1 had the bye (so no colour yet); u3 beat u2 with black.
+    games = [game(1, "u2", "u3", "0-1"), game(1, "u1", None, "bye")]
+
+    pairs = swiss_pairings(players, flat_ratings(players), games)
+
+    # u1 and u3 are on 1 point and meet; u2 gets the bye. Neither has had
+    # white, but u3 had black last, so u3 is white (board alternation alone
+    # would have made the higher-ranked u1 white on board 1).
+    assert pairs == [("u3", "u1"), ("u2", None)]
+
+
 # ---------- Bad input and impossible rounds ----------
 
 def test_swiss_raises_when_no_pairing_avoids_a_rematch():
