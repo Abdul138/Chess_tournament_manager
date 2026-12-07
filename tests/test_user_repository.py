@@ -99,3 +99,54 @@ def test_user_repository_has_no_public_update():
     # BaseRepository only offers a protected _replace helper. Users can't be
     # updated yet, so UserRepository must not expose an update method.
     assert not hasattr(UserRepository, "update")
+
+
+# ---------- One username rule for lookup and add (issue #40) ----------
+# get_by_username and add must agree on when two usernames are "the same".
+# casefold() also matches letters like the German "ß" with "ss".
+
+def test_get_by_username_uses_casefold_not_just_lower(user_repo):
+    user_repo.save_all([make_user("u1", "Straße")])
+
+    assert user_repo.get_by_username("STRASSE") == make_user("u1", "Straße")
+
+
+def test_add_refuses_username_that_only_differs_by_casefold(user_repo):
+    original = make_user("u1", "Straße")
+    user_repo.add(original)
+
+    with pytest.raises(ValueError, match="username 'STRASSE' is already taken"):
+        user_repo.add(make_user("u2", "STRASSE"))
+
+    assert user_repo.load_all() == [original]
+
+
+@pytest.mark.parametrize(
+    ("candidate", "taken_by"),
+    [
+        ("magnus", "u1"),
+        ("MAGNUS", "u1"),
+        ("Straße", "u2"),
+        ("strasse", "u2"),
+        ("hikaru", None),  # free: nobody has this name
+    ],
+)
+def test_lookup_and_add_agree_on_taken_usernames(user_repo, candidate, taken_by):
+    # Each row says which stored user (if any) the name belongs to, so this
+    # checks both methods against the rule, not just against each other.
+    user_repo.save_all([make_user("u1", "Magnus"), make_user("u2", "STRASSE")])
+
+    found = user_repo.get_by_username(candidate)
+    assert (found.id if found else None) == taken_by
+
+    if taken_by is None:
+        user_repo.add(make_user("u3", candidate))
+        assert user_repo.get_by_username(candidate).id == "u3"
+    else:
+        with pytest.raises(ValueError, match="already taken"):
+            user_repo.add(make_user("u3", candidate))
+
+
+# An empty users.json (or none at all) means nobody is registered yet.
+def test_get_by_username_on_empty_repository_returns_none(user_repo):
+    assert user_repo.get_by_username("magnus") is None

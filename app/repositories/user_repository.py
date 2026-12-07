@@ -11,17 +11,30 @@ class UserRepository(BaseRepository[User]):
     def __init__(self, file_path: Path = DATA_DIR / "users.json") -> None:
         super().__init__(file_path, User)
 
+    @staticmethod
+    def _find_username(users: list[User], username: str) -> User | None:
+        """Return the user in users whose username matches, ignoring upper/lower case.
+
+        This is the one place the "usernames ignore case" rule (issue #22) is
+        written down: get_by_username and add both use it, so they can never
+        disagree about whether two usernames are "the same".
+
+        casefold() is a stronger lower(): it also matches letters such as the
+        German "ß" with "ss", so "Straße" and "STRASSE" count as the same.
+        """
+        wanted = username.casefold()
+        for user in users:
+            if user.username.casefold() == wanted:
+                return user
+        return None
+
     def get_by_username(self, username: str) -> User | None:
         """Find a user by username, ignoring upper/lower case.
 
         "Magnus", "magnus" and "MAGNUS" all find the same user (decided in
         issue #22). The username is returned exactly as it was stored.
         """
-        wanted = username.casefold()
-        for user in self.load_all():
-            if user.username.casefold() == wanted:
-                return user
-        return None
+        return self._find_username(self.load_all(), username)
 
     def add(self, user: User) -> None:
         """Save a new user.
@@ -33,8 +46,7 @@ class UserRepository(BaseRepository[User]):
         """
         users = self.load_all()
         self._check_new_ids(users, [user])
-        wanted = user.username.casefold()
-        if any(existing.username.casefold() == wanted for existing in users):
+        if self._find_username(users, user.username) is not None:
             raise ValueError(f"username {user.username!r} is already taken")
         users.append(user)
         self.save_all(users)
