@@ -121,12 +121,25 @@ def test_add_refuses_username_that_only_differs_by_casefold(user_repo):
     assert user_repo.load_all() == [original]
 
 
-@pytest.mark.parametrize("candidate", ["magnus", "MAGNUS", "Straße", "strasse", "hikaru"])
-def test_add_refuses_exactly_the_usernames_get_by_username_finds(user_repo, candidate):
+@pytest.mark.parametrize(
+    ("candidate", "taken_by"),
+    [
+        ("magnus", "u1"),
+        ("MAGNUS", "u1"),
+        ("Straße", "u2"),
+        ("strasse", "u2"),
+        ("hikaru", None),  # free: nobody has this name
+    ],
+)
+def test_lookup_and_add_agree_on_taken_usernames(user_repo, candidate, taken_by):
+    # Each row says which stored user (if any) the name belongs to, so this
+    # checks both methods against the rule, not just against each other.
     user_repo.save_all([make_user("u1", "Magnus"), make_user("u2", "STRASSE")])
-    found = user_repo.get_by_username(candidate)
 
-    if found is None:
+    found = user_repo.get_by_username(candidate)
+    assert (found.id if found else None) == taken_by
+
+    if taken_by is None:
         user_repo.add(make_user("u3", candidate))
         assert user_repo.get_by_username(candidate).id == "u3"
     else:
@@ -134,5 +147,6 @@ def test_add_refuses_exactly_the_usernames_get_by_username_finds(user_repo, cand
             user_repo.add(make_user("u3", candidate))
 
 
+# An empty users.json (or none at all) means nobody is registered yet.
 def test_get_by_username_on_empty_repository_returns_none(user_repo):
     assert user_repo.get_by_username("magnus") is None
