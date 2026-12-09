@@ -129,7 +129,7 @@ def _played_games(games: list[Game]) -> tuple[list[_PlayedGame], defaultdict[str
 
 
 def _head_to_head(
-    played: list[_PlayedGame], points: dict[str, float], player_ids: list[str]
+    played: list[_PlayedGame], points: defaultdict[str, float], player_ids: list[str]
 ) -> defaultdict[str, float]:
     """Tie-break 1: points scored against players on the same points.
 
@@ -146,7 +146,7 @@ def _head_to_head(
 
 
 def _sonneborn_berger(
-    played: list[_PlayedGame], points: dict[str, float]
+    played: list[_PlayedGame], points: defaultdict[str, float]
 ) -> defaultdict[str, float]:
     """Tie-break 2: the points of every opponent you beat, plus half of every one you drew."""
     sonneborn_berger: defaultdict[str, float] = defaultdict(float)
@@ -158,14 +158,14 @@ def _sonneborn_berger(
 
 def _rank(
     player_ids: list[str],
-    points: dict[str, float],
-    head_to_head: dict[str, float],
-    sonneborn_berger: dict[str, float],
-    wins: dict[str, int],
+    points: defaultdict[str, float],
+    head_to_head: defaultdict[str, float],
+    sonneborn_berger: defaultdict[str, float],
+    wins: defaultdict[str, int],
 ) -> list[Standing]:
     """Sort the players best first and give each a rank; fully tied players share one.
 
-    The dicts must give a value for every player, e.g. defaultdicts.
+    The defaultdicts give 0 for a player who has no entry (e.g. no wins).
     """
 
     def sort_key(player_id: str) -> tuple[float, float, float, int]:
