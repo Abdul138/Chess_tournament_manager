@@ -93,14 +93,28 @@ def calculate_standings(player_ids: list[str], games: list[Game]) -> list[Standi
     if len(player_ids) != len(set(player_ids)):
         raise ValueError("player ids must be unique")
 
-    # ---------- Collect each player's results ----------
     points = total_points(games)
-    wins: dict[str, int] = defaultdict(int)
-    # (player, opponent, points the player scored) for every played game.
-    # Each game appears twice, once from each player's side. Byes and
-    # unplayed games are not games against anyone, so they're skipped here.
-    played: list[tuple[str, str, float]] = []
+    played, wins = _played_games(games)
+    head_to_head = _head_to_head(played, points, player_ids)
+    sonneborn_berger = _sonneborn_berger(played, points)
+    return _rank(player_ids, points, head_to_head, sonneborn_berger, wins)
 
+
+# ---------- Helpers for calculate_standings ----------
+
+# One played game seen from one player's side:
+# (player, opponent, points the player scored).
+_PlayedGame = tuple[str, str, float]
+
+
+def _played_games(games: list[Game]) -> tuple[list[_PlayedGame], defaultdict[str, int]]:
+    """Return every played game from each player's side, and each player's wins.
+
+    Each game appears twice in the list, once from each player's side. Byes
+    and unplayed games are not games against anyone, so they're skipped.
+    """
+    played: list[_PlayedGame] = []
+    wins: defaultdict[str, int] = defaultdict(int)
     for game in games:
         if game.result not in RESULT_POINTS:
             continue  # a bye, or not played yet
@@ -111,24 +125,49 @@ def calculate_standings(player_ids: list[str], games: list[Game]) -> list[Standi
             wins[game.white_id] += 1
         elif black_points == 1.0:
             wins[game.black_id] += 1
+    return played, wins
 
-    # ---------- Tie-break 1: head-to-head ----------
-    # Players on the same points form a group. Only games played inside a
-    # group count towards head-to-head.
+
+def _head_to_head(
+    played: list[_PlayedGame], points: dict[str, float], player_ids: list[str]
+) -> defaultdict[str, float]:
+    """Tie-break 1: points scored against players on the same points.
+
+    Players on the same points form a group. Only games played inside a
+    group count towards head-to-head.
+    """
     listed = set(player_ids)
-    head_to_head: dict[str, float] = defaultdict(float)
+    head_to_head: defaultdict[str, float] = defaultdict(float)
     for player, opponent, scored in played:
         both_listed = player in listed and opponent in listed
         if both_listed and points[player] == points[opponent]:
             head_to_head[player] += scored
+    return head_to_head
 
-    # ---------- Tie-break 2: Sonneborn-Berger ----------
-    sonneborn_berger: dict[str, float] = defaultdict(float)
+
+def _sonneborn_berger(
+    played: list[_PlayedGame], points: dict[str, float]
+) -> defaultdict[str, float]:
+    """Tie-break 2: the points of every opponent you beat, plus half of every one you drew."""
+    sonneborn_berger: defaultdict[str, float] = defaultdict(float)
     for player, opponent, scored in played:
         # scored is 1 for a win, 0.5 for a draw, 0 for a loss.
         sonneborn_berger[player] += scored * points[opponent]
+    return sonneborn_berger
 
-    # ---------- Sort and rank ----------
+
+def _rank(
+    player_ids: list[str],
+    points: dict[str, float],
+    head_to_head: dict[str, float],
+    sonneborn_berger: dict[str, float],
+    wins: dict[str, int],
+) -> list[Standing]:
+    """Sort the players best first and give each a rank; fully tied players share one.
+
+    The dicts must give a value for every player, e.g. defaultdicts.
+    """
+
     def sort_key(player_id: str) -> tuple[float, float, float, int]:
         return (
             points[player_id],
