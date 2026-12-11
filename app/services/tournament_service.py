@@ -93,7 +93,7 @@ class TournamentService:
     def _get_tournament_in_status(
         self, tournament_id: str, expected: TournamentStatus, action: str
     ) -> Tournament:
-        """Load the tournament and check its status in one step (see the two helpers above).
+        """Load the tournament and check its status: get_tournament, then _require_status.
 
         Most actions start this way. Raises ValueError if the tournament
         doesn't exist, or if it isn't in the expected status.
