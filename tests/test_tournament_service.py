@@ -93,6 +93,41 @@ def test_get_unknown_tournament_raises(tournament_service):
         tournament_service.get_tournament("missing")
 
 
+# ---------- Wrong-status error message (shared by seven actions) ----------
+# Each action below needs the tournament to be in one particular status. These
+# tests call it on a finished tournament (which suits none of them) and check
+# the whole error message, word for word, so the wording can't change by
+# accident (e.g. during a refactor).
+
+def finished_tournament(service):
+    """Create a 2-player round robin and play it to the end."""
+    tournament = started_with_players(service, ["u1", "u2"])
+    complete_current_round(service, tournament.id)
+    return service.finish_tournament(tournament.id)
+
+
+@pytest.mark.parametrize(
+    "call, action, expected_status",
+    [
+        (lambda s, t: s.open_registration(t), "open registration", "draft"),
+        (lambda s, t: s.register_player(t, "u3"), "register", "registration_open"),
+        (lambda s, t: s.withdraw_player(t, "u1"), "withdraw", "registration_open"),
+        (lambda s, t: s.start_tournament(t), "start", "registration_open"),
+        (lambda s, t: s.pair_current_round(t), "pair round", "in_progress"),
+        (lambda s, t: s.advance_round(t), "advance round", "in_progress"),
+        (lambda s, t: s.finish_tournament(t), "finish", "in_progress"),
+    ],
+)
+def test_wrong_status_error_message(tournament_service, call, action, expected_status):
+    tournament = finished_tournament(tournament_service)
+    message = f"cannot {action}: tournament is 'finished', it must be '{expected_status}'"
+
+    with pytest.raises(ValueError) as error:
+        call(tournament_service, tournament.id)
+
+    assert str(error.value) == message
+
+
 # ---------- open_registration ----------
 
 def test_open_registration_moves_draft_to_registration_open(tournament_service, tournament_repo):
