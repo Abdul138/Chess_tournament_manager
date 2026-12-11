@@ -79,11 +79,28 @@ class TournamentService:
 
     @staticmethod
     def _require_status(tournament: Tournament, expected: TournamentStatus, action: str) -> None:
+        """Raise ValueError unless the tournament is in the expected status.
+
+        action is a few words for the error message, e.g. "register" gives
+        "cannot register: tournament is 'draft', it must be 'registration_open'".
+        """
         if tournament.status != expected:
             raise ValueError(
                 f"cannot {action}: tournament is {tournament.status.value!r}, "
                 f"it must be {expected.value!r}"
             )
+
+    def _get_tournament_in_status(
+        self, tournament_id: str, expected: TournamentStatus, action: str
+    ) -> Tournament:
+        """Load the tournament and check its status in one step (see the two helpers above).
+
+        Most actions start this way. Raises ValueError if the tournament
+        doesn't exist, or if it isn't in the expected status.
+        """
+        tournament = self.get_tournament(tournament_id)
+        self._require_status(tournament, expected, action)
+        return tournament
 
     def _require_current_round_complete(self, tournament: Tournament, action: str) -> None:
         """Raise ValueError unless the current round is paired and every game has a result.
@@ -144,8 +161,9 @@ class TournamentService:
 
     def open_registration(self, tournament_id: str) -> Tournament:
         """Move a draft tournament to registration_open."""
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.DRAFT, "open registration")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.DRAFT, "open registration"
+        )
 
         tournament.status = TournamentStatus.REGISTRATION_OPEN
         self.repository.update(tournament)
@@ -163,8 +181,9 @@ class TournamentService:
         registered and still active (not withdrawn), or the tournament is full. Only active (not withdrawn)
         players count towards max_players.
         """
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.REGISTRATION_OPEN, "register")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.REGISTRATION_OPEN, "register"
+        )
         if player_id in tournament.active_player_ids:
             raise ValueError(f"player {player_id!r} is already registered")
         if len(tournament.active_player_ids) >= tournament.max_players:
@@ -188,8 +207,9 @@ class TournamentService:
         Raises ValueError if registration isn't open, the player isn't
         registered, or the player has already withdrawn.
         """
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.REGISTRATION_OPEN, "withdraw")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.REGISTRATION_OPEN, "withdraw"
+        )
         if player_id not in tournament.player_ids:
             raise ValueError(f"player {player_id!r} is not registered")
         if player_id in tournament.withdrawn_ids:
@@ -206,8 +226,9 @@ class TournamentService:
         This doesn't create any games: the organizer pairs round 1 separately
         with pair_current_round (decided in issue #14).
         """
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.REGISTRATION_OPEN, "start")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.REGISTRATION_OPEN, "start"
+        )
         if len(tournament.active_player_ids) < MIN_PLAYERS_TO_START:
             raise ValueError(f"need at least {MIN_PLAYERS_TO_START} players to start")
 
@@ -232,8 +253,9 @@ class TournamentService:
         games), or (Swiss only) a player isn't a known user or no valid
         pairing exists.
         """
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.IN_PROGRESS, "pair round")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.IN_PROGRESS, "pair round"
+        )
         round_number = tournament.current_round
         if self.game_repository.list_by_tournament(tournament.id, round=round_number):
             raise ValueError(f"round {round_number} has already been paired")
@@ -317,8 +339,9 @@ class TournamentService:
         round is already the last one, or the current round hasn't been
         paired or still has games without a result.
         """
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.IN_PROGRESS, "advance round")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.IN_PROGRESS, "advance round"
+        )
         if tournament.current_round >= tournament.total_rounds:
             raise ValueError(
                 f"cannot advance round: round {tournament.current_round} is the last round, "
@@ -343,8 +366,9 @@ class TournamentService:
         Once finished, results can no longer be entered or corrected, because
         record_result needs the tournament to be in progress.
         """
-        tournament = self.get_tournament(tournament_id)
-        self._require_status(tournament, TournamentStatus.IN_PROGRESS, "finish")
+        tournament = self._get_tournament_in_status(
+            tournament_id, TournamentStatus.IN_PROGRESS, "finish"
+        )
         if tournament.current_round < tournament.total_rounds:
             raise ValueError(
                 f"cannot finish: round {tournament.current_round} of "
