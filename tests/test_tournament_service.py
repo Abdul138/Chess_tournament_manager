@@ -20,7 +20,9 @@ from app.services.tournament_service import TournamentService
 #     finished_tournament  -> finished
 #     cancelled_tournament -> cancelled (cancelled while still a draft)
 #
-# The others build a round robin with chosen players or play its rounds.
+# The others: open_with_players / started_with_players / paired_round_one build
+# a round robin with chosen players, complete_current_round / play_all_rounds
+# play its rounds, and started_swiss builds a started Swiss tournament.
 
 def create_round_robin(service, max_players=4):
     return service.create_tournament(
@@ -703,7 +705,7 @@ def test_advance_round_with_missing_results_raises(tournament_service, tournamen
 
 def test_advance_past_the_last_round_raises(tournament_service, tournament_repo):
     # Two players: a round robin with only one round.
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
+    tournament = started_tournament(tournament_service)
     complete_current_round(tournament_service, tournament.id)
 
     with pytest.raises(ValueError, match="last round, use finish_tournament"):
@@ -765,7 +767,7 @@ def test_finish_before_the_last_round_raises(tournament_service, tournament_repo
 
 
 def test_finish_before_the_last_round_is_paired_raises(tournament_service, tournament_repo):
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
+    tournament = started_tournament(tournament_service)  # 2 players: only one round
 
     with pytest.raises(ValueError, match="has not been paired"):
         tournament_service.finish_tournament(tournament.id)
@@ -774,7 +776,7 @@ def test_finish_before_the_last_round_is_paired_raises(tournament_service, tourn
 
 
 def test_finish_with_missing_results_raises(tournament_service, tournament_repo):
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
+    tournament = started_tournament(tournament_service)  # 2 players: only one round
     tournament_service.pair_current_round(tournament.id)
 
     with pytest.raises(ValueError, match="have no result yet"):
@@ -811,7 +813,7 @@ def test_record_result_after_finishing_raises(tournament_service, game_repo):
 
 def test_advance_on_the_last_round_with_missing_results_points_to_finish(tournament_service):
     # Both actions check "is this the last round?" before "is the round complete?".
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
+    tournament = started_tournament(tournament_service)  # 2 players: only one round
     tournament_service.pair_current_round(tournament.id)
 
     with pytest.raises(ValueError, match="use finish_tournament"):
@@ -965,7 +967,6 @@ def test_delete_unknown_tournament_raises(tournament_service):
 
 
 # ---------- Swiss tournaments (issue #29) ----------
-
 
 def test_swiss_round_one_pairs_top_half_against_bottom_half(tournament_service, user_repo, game_repo):
     ratings = {"u1": 1500, "u2": 1800, "u3": 1200, "u4": 2000}  # ranked u4, u2, u1, u3
