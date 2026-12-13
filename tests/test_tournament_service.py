@@ -9,6 +9,18 @@ from app.services.tournament_service import TournamentService
 
 
 # ---------- Helpers ----------
+# Every helper that builds a tournament for the tests lives here, so there is
+# one place to look and no two helpers do the same job.
+#
+# One helper per status (each takes just the service, so they can be passed
+# to @pytest.mark.parametrize("make", [...])):
+#     create_round_robin   -> draft
+#     open_tournament      -> registration_open
+#     started_tournament   -> in_progress (2 players, round 1, not paired)
+#     finished_tournament  -> finished
+#     cancelled_tournament -> cancelled (cancelled while still a draft)
+#
+# The others build a round robin with chosen players or play its rounds.
 
 def create_round_robin(service, max_players=4):
     return service.create_tournament(
@@ -32,6 +44,67 @@ def open_with_players(service, player_ids, max_players=4):
 def started_with_players(service, player_ids, max_players=4):
     """Create a round robin, register the players and start it."""
     tournament = open_with_players(service, player_ids, max_players)
+    return service.start_tournament(tournament.id)
+
+
+def paired_round_one(service, player_ids=("u1", "u2", "u3", "u4")):
+    """Start a round robin with these players and pair round 1.
+
+    Returns the tournament and its round 1 games.
+    """
+    tournament = started_with_players(service, list(player_ids))
+    games = service.pair_current_round(tournament.id)
+    return tournament, games
+
+
+def complete_current_round(service, tournament_id, result="1-0"):
+    """Pair the current round and enter the same result for every game (byes keep "bye")."""
+    for game in service.pair_current_round(tournament_id):
+        if game.result is None:
+            service.record_result(game.id, result)
+
+
+def play_all_rounds(service, tournament):
+    """Pair, score and advance through every round, stopping on the last one."""
+    for round_number in range(1, tournament.total_rounds + 1):
+        complete_current_round(service, tournament.id)
+        if round_number < tournament.total_rounds:
+            service.advance_round(tournament.id)
+
+
+def started_tournament(service):
+    """A 2-player round robin that has started (round 1, not paired yet)."""
+    return started_with_players(service, ["u1", "u2"])
+
+
+def finished_tournament(service):
+    """A 2-player round robin played to the end: its one game is a 1-0 win for white."""
+    tournament = started_tournament(service)
+    complete_current_round(service, tournament.id)
+    return service.finish_tournament(tournament.id)
+
+
+def cancelled_tournament(service):
+    """A round robin cancelled while it was still a draft."""
+    tournament = create_round_robin(service)
+    return service.cancel_tournament(tournament.id)
+
+
+def started_swiss(service, user_repo, ratings, num_rounds=3):
+    """Save a user for each rating, then create, fill and start a Swiss tournament.
+
+    ratings maps player id to rating; players register in that order.
+    """
+    for player_id, rating in ratings.items():
+        user_repo.add(User(id=player_id, username=player_id, password_hash="x",
+                           role="player", rating=rating))
+    tournament = service.create_tournament(
+        name="Club Swiss", organizer_id="o1", format="swiss",
+        max_players=len(ratings), num_rounds=num_rounds,
+    )
+    service.open_registration(tournament.id)
+    for player_id in ratings:
+        service.register_player(tournament.id, player_id)
     return service.start_tournament(tournament.id)
 
 
@@ -98,13 +171,6 @@ def test_get_unknown_tournament_raises(tournament_service):
 # tests call it on a finished tournament (which suits none of them) and check
 # the whole error message, word for word, so the wording can't change by
 # accident (e.g. during a refactor).
-
-def finished_tournament(service):
-    """Create a 2-player round robin and play it to the end."""
-    tournament = started_with_players(service, ["u1", "u2"])
-    complete_current_round(service, tournament.id)
-    return service.finish_tournament(tournament.id)
-
 
 @pytest.mark.parametrize(
     "call, action, expected_status",
@@ -477,16 +543,6 @@ def test_pair_unknown_tournament_raises(tournament_service):
 
 # ---------- record_result ----------
 
-def paired_round_one(service, player_ids=("u1", "u2", "u3", "u4")):
-    """Start a round robin with these players and pair round 1.
-
-    Returns the tournament and its round 1 games.
-    """
-    tournament = started_with_players(service, list(player_ids))
-    games = service.pair_current_round(tournament.id)
-    return tournament, games
-
-
 @pytest.mark.parametrize("result", ["1-0", "0-1", "1/2-1/2"])
 def test_record_result_saves_the_result(tournament_service, game_repo, result):
     _, games = paired_round_one(tournament_service)
@@ -580,23 +636,6 @@ def test_record_result_when_not_in_progress_raises(
         tournament_service.record_result(games[0].id, "1-0")
 
     assert game_repo.get_by_id(games[0].id).result is None
-
-
-# ---------- Helpers for advance_round and finish_tournament ----------
-
-def complete_current_round(service, tournament_id, result="1-0"):
-    """Pair the current round and enter the same result for every game (byes keep "bye")."""
-    for game in service.pair_current_round(tournament_id):
-        if game.result is None:
-            service.record_result(game.id, result)
-
-
-def play_all_rounds(service, tournament):
-    """Pair, score and advance through every round, stopping on the last one."""
-    for round_number in range(1, tournament.total_rounds + 1):
-        complete_current_round(service, tournament.id)
-        if round_number < tournament.total_rounds:
-            service.advance_round(tournament.id)
 
 
 # ---------- advance_round ----------
@@ -745,18 +784,14 @@ def test_finish_with_missing_results_raises(tournament_service, tournament_repo)
 
 
 def test_finish_twice_raises(tournament_service):
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
-    complete_current_round(tournament_service, tournament.id)
-    tournament_service.finish_tournament(tournament.id)
+    tournament = finished_tournament(tournament_service)
 
     with pytest.raises(ValueError, match="cannot finish"):
         tournament_service.finish_tournament(tournament.id)
 
 
 def test_no_actions_after_finishing(tournament_service):
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
-    complete_current_round(tournament_service, tournament.id)
-    tournament_service.finish_tournament(tournament.id)
+    tournament = finished_tournament(tournament_service)
 
     with pytest.raises(ValueError, match="cannot advance round"):
         tournament_service.advance_round(tournament.id)
@@ -765,9 +800,7 @@ def test_no_actions_after_finishing(tournament_service):
 
 
 def test_record_result_after_finishing_raises(tournament_service, game_repo):
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
-    complete_current_round(tournament_service, tournament.id, result="1-0")
-    tournament_service.finish_tournament(tournament.id)
+    tournament = finished_tournament(tournament_service)  # its one game ended 1-0
     game = game_repo.list_by_tournament(tournament.id)[0]
 
     with pytest.raises(ValueError, match="cannot record result"):
@@ -800,11 +833,7 @@ def test_finish_unknown_tournament_raises(tournament_service):
 
 # ---------- cancel_tournament ----------
 
-def make_started(service):
-    return started_with_players(service, ["u1", "u2"])
-
-
-@pytest.mark.parametrize("make", [create_round_robin, open_tournament, make_started])
+@pytest.mark.parametrize("make", [create_round_robin, open_tournament, started_tournament])
 def test_cancel_from_each_allowed_status(tournament_service, tournament_repo, make):
     # Decided in #19: draft, registration_open and in_progress can all be cancelled.
     tournament = make(tournament_service)
@@ -849,17 +878,14 @@ def test_cancel_only_changes_that_tournament(tournament_service, tournament_repo
 
 
 def test_cancel_twice_raises(tournament_service):
-    tournament = create_round_robin(tournament_service)
-    tournament_service.cancel_tournament(tournament.id)
+    tournament = cancelled_tournament(tournament_service)
 
     with pytest.raises(ValueError, match="already 'cancelled'"):
         tournament_service.cancel_tournament(tournament.id)
 
 
 def test_cancel_finished_raises(tournament_service, tournament_repo):
-    tournament = started_with_players(tournament_service, ["u1", "u2"])
-    complete_current_round(tournament_service, tournament.id)
-    tournament_service.finish_tournament(tournament.id)
+    tournament = finished_tournament(tournament_service)
 
     with pytest.raises(ValueError, match="already 'finished'"):
         tournament_service.cancel_tournament(tournament.id)
@@ -874,8 +900,7 @@ def test_cancel_unknown_tournament_raises(tournament_service):
 
 def test_cancelled_draft_cannot_be_reopened(tournament_service):
     # Decided in #19: cancelling is final.
-    tournament = create_round_robin(tournament_service)
-    tournament_service.cancel_tournament(tournament.id)
+    tournament = cancelled_tournament(tournament_service)
 
     with pytest.raises(ValueError, match="cannot open registration"):
         tournament_service.open_registration(tournament.id)
@@ -921,18 +946,9 @@ def test_delete_draft_removes_it(tournament_service, tournament_repo):
     assert tournament_repo.load_all() == [other]
 
 
-def make_finished(service):
-    tournament = started_with_players(service, ["u1", "u2"])
-    complete_current_round(service, tournament.id)
-    return service.finish_tournament(tournament.id)
-
-
-def make_cancelled(service):
-    tournament = create_round_robin(service)
-    return service.cancel_tournament(tournament.id)
-
-
-@pytest.mark.parametrize("make", [open_tournament, make_started, make_finished, make_cancelled])
+@pytest.mark.parametrize(
+    "make", [open_tournament, started_tournament, finished_tournament, cancelled_tournament]
+)
 def test_delete_non_draft_raises_and_keeps_it(tournament_service, tournament_repo, make):
     # Decided in #19: once registration opens, cancel instead of deleting.
     tournament = make(tournament_service)
@@ -949,23 +965,6 @@ def test_delete_unknown_tournament_raises(tournament_service):
 
 
 # ---------- Swiss tournaments (issue #29) ----------
-
-def started_swiss(service, user_repo, ratings, num_rounds=3):
-    """Save a user for each rating, then create, fill and start a Swiss tournament.
-
-    ratings maps player id to rating; players register in that order.
-    """
-    for player_id, rating in ratings.items():
-        user_repo.add(User(id=player_id, username=player_id, password_hash="x",
-                           role="player", rating=rating))
-    tournament = service.create_tournament(
-        name="Club Swiss", organizer_id="o1", format="swiss",
-        max_players=len(ratings), num_rounds=num_rounds,
-    )
-    service.open_registration(tournament.id)
-    for player_id in ratings:
-        service.register_player(tournament.id, player_id)
-    return service.start_tournament(tournament.id)
 
 
 def test_swiss_round_one_pairs_top_half_against_bottom_half(tournament_service, user_repo, game_repo):
