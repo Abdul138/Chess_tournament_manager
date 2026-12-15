@@ -24,8 +24,4 @@ class TournamentRepository(BaseRepository[Tournament]):
         Raises ValueError, and changes nothing, if there is no tournament
         with that id.
         """
-        tournaments = self.load_all()
-        remaining = [t for t in tournaments if t.id != tournament_id]
-        if len(remaining) == len(tournaments):
-            raise ValueError(f"no tournament with id {tournament_id!r}")
-        self.save_all(remaining)
+        self._delete(tournament_id)
