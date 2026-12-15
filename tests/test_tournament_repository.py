@@ -108,7 +108,17 @@ def test_delete_missing_tournament_raises_and_changes_nothing(tournament_repo):
     stored = [make_tournament("t1")]
     tournament_repo.save_all(stored)
 
-    with pytest.raises(ValueError, match="no tournament"):
+    with pytest.raises(ValueError, match="^no tournament with id 'nope'$"):
         tournament_repo.delete("nope")
 
     assert tournament_repo.load_all() == stored
+
+
+def test_delete_keeps_the_order_of_the_other_tournaments(tournament_repo):
+    first = make_tournament("t1", name="First")
+    last = make_tournament("t3", name="Last")
+    tournament_repo.save_all([first, make_tournament("t2", name="Middle"), last])
+
+    tournament_repo.delete("t2")
+
+    assert tournament_repo.load_all() == [first, last]
