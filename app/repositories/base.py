@@ -63,13 +63,14 @@ class BaseRepository[T: BaseModel]:
         raise self._not_found(item.id)
 
     def _delete(self, item_id: str) -> None:
-        """Remove the stored item with this id, permanently, keeping the others in order.
+        """Remove the stored item with this id, permanently.
 
-        Raises ValueError, and changes nothing, if no stored item has that id.
+        The other items keep their order. Raises ValueError, and changes
+        nothing, if no stored item has that id.
 
         Like _replace, this is a helper for subclasses: a repository that
-        should allow deleting (tournaments, only while they are drafts)
-        exposes a public `delete` method that calls it.
+        should allow deleting (only tournaments; TournamentService allows it
+        only for drafts) exposes a public `delete` method that calls it.
         """
         items = self.load_all()
         remaining = [item for item in items if item.id != item_id]
@@ -78,7 +79,10 @@ class BaseRepository[T: BaseModel]:
         self.save_all(remaining)
 
     def _not_found(self, item_id: str) -> ValueError:
-        """Make the error for "no stored item has this id" (_replace and _delete raise it).
+        """Make the error for "no stored item has this id".
+
+        It only *makes* the error; the caller raises it, as in
+        `raise self._not_found(item_id)` (_replace and _delete both do).
 
         e.g. "no tournament with id 't9'" (the model's class name, lowercased).
         """
