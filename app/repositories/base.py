@@ -35,7 +35,7 @@ class BaseRepository[T: BaseModel]:
         data = [item.model_dump(mode="json") for item in items]
         self.file_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    # ---------- Finding and replacing items ----------
+    # ---------- Finding, replacing and deleting items ----------
 
     def get_by_id(self, item_id: str) -> T | None:
         """Return the stored item with this id, or None if there isn't one."""
@@ -60,8 +60,29 @@ class BaseRepository[T: BaseModel]:
                 items[index] = item
                 self.save_all(items)
                 return
-        # e.g. "no tournament with id 't9'" (the model's class name, lowercased).
-        raise ValueError(f"no {self.model.__name__.lower()} with id {item.id!r}")
+        raise self._not_found(item.id)
+
+    def _delete(self, item_id: str) -> None:
+        """Remove the stored item with this id, permanently, keeping the others in order.
+
+        Raises ValueError, and changes nothing, if no stored item has that id.
+
+        Like _replace, this is a helper for subclasses: a repository that
+        should allow deleting (tournaments, only while they are drafts)
+        exposes a public `delete` method that calls it.
+        """
+        items = self.load_all()
+        remaining = [item for item in items if item.id != item_id]
+        if len(remaining) == len(items):
+            raise self._not_found(item_id)
+        self.save_all(remaining)
+
+    def _not_found(self, item_id: str) -> ValueError:
+        """Make the error for "no stored item has this id" (_replace and _delete raise it).
+
+        e.g. "no tournament with id 't9'" (the model's class name, lowercased).
+        """
+        return ValueError(f"no {self.model.__name__.lower()} with id {item_id!r}")
 
     # ---------- Adding new items ----------
 
