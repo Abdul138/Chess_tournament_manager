@@ -164,7 +164,7 @@ def test_create_with_invalid_details_raises_and_saves_nothing(tournament_service
 # ---------- get_tournament ----------
 
 def test_get_unknown_tournament_raises(tournament_service):
-    with pytest.raises(ValueError, match="no tournament"):
+    with pytest.raises(ValueError, match="^no tournament with id 'missing'$"):
         tournament_service.get_tournament("missing")
 
 
@@ -620,7 +620,7 @@ def test_record_result_for_a_bye_raises(tournament_service, game_repo):
 
 
 def test_record_result_unknown_game_raises(tournament_service):
-    with pytest.raises(ValueError, match="no game"):
+    with pytest.raises(ValueError, match="^no game with id 'missing'$"):
         tournament_service.record_result("missing", "1-0")
 
 

@@ -72,10 +72,7 @@ class TournamentService:
 
     def get_tournament(self, tournament_id: str) -> Tournament:
         """Return the tournament, or raise ValueError if it doesn't exist."""
-        tournament = self.repository.get_by_id(tournament_id)
-        if tournament is None:
-            raise ValueError(f"no tournament with id {tournament_id!r}")
-        return tournament
+        return self.repository.get_by_id_or_raise(tournament_id)
 
     @staticmethod
     def _require_status(tournament: Tournament, expected: TournamentStatus, action: str) -> None:
@@ -312,9 +309,7 @@ class TournamentService:
             raise ValueError(
                 f"invalid result {result!r}: it must be one of {', '.join(PLAYABLE_RESULTS)}"
             )
-        game = self.game_repository.get_by_id(game_id)
-        if game is None:
-            raise ValueError(f"no game with id {game_id!r}")
+        game = self.game_repository.get_by_id_or_raise(game_id)
         if game.black_id is None:
             raise ValueError("cannot record a result for a bye")
         tournament = self.get_tournament(game.tournament_id)

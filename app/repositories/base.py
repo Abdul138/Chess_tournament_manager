@@ -44,6 +44,18 @@ class BaseRepository[T: BaseModel]:
                 return item
         return None
 
+    def get_by_id_or_raise(self, item_id: str) -> T:
+        """Like get_by_id, but raise ValueError instead of returning None.
+
+        For callers that can't go on without the item, e.g.
+        TournamentService.get_tournament and record_result. The error is the same one
+        _replace and _delete raise: "no tournament with id 't9'".
+        """
+        item = self.get_by_id(item_id)
+        if item is None:
+            raise self._not_found(item_id)
+        return item
+
     def _replace(self, item: T) -> None:
         """Replace the stored item that has the same id, keeping its position.
 
@@ -82,7 +94,8 @@ class BaseRepository[T: BaseModel]:
         """Make the error for "no stored item has this id".
 
         It only *makes* the error; the caller raises it, as in
-        `raise self._not_found(item_id)` (_replace and _delete both do).
+        `raise self._not_found(item_id)` (get_by_id_or_raise, _replace and
+        _delete all do).
 
         e.g. "no tournament with id 't9'" (the model's class name, lowercased).
         """
