@@ -48,7 +48,7 @@ class BaseRepository[T: BaseModel]:
         """Like get_by_id, but raise ValueError instead of returning None.
 
         For callers that can't go on without the item, e.g.
-        TournamentService.get_tournament. The error is the same one
+        TournamentService.get_tournament and record_result. The error is the same one
         _replace and _delete raise: "no tournament with id 't9'".
         """
         item = self.get_by_id(item_id)

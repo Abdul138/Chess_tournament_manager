@@ -64,6 +64,12 @@ def test_get_by_id_missing_returns_none(game_repo):
     assert game_repo.get_by_id("nope") is None
 
 
+def test_get_by_id_or_raise_finds_game(game_repo):
+    game_repo.save_all([make_game("g1"), make_game("g2", white_id="u3", black_id="u4")])
+
+    assert game_repo.get_by_id_or_raise("g2") == make_game("g2", white_id="u3", black_id="u4")
+
+
 def test_get_by_id_or_raise_missing_raises(game_repo):
     game_repo.save_all([make_game("g1")])
 
