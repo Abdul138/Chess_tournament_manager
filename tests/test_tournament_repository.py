@@ -46,6 +46,19 @@ def test_get_by_id_missing_returns_none(tournament_repo):
     assert tournament_repo.get_by_id("nope") is None
 
 
+def test_get_by_id_or_raise_finds_tournament(tournament_repo):
+    tournament_repo.save_all([make_tournament("t1"), make_tournament("t2", name="Spring Open")])
+
+    assert tournament_repo.get_by_id_or_raise("t2") == make_tournament("t2", name="Spring Open")
+
+
+def test_get_by_id_or_raise_missing_raises(tournament_repo):
+    tournament_repo.save_all([make_tournament("t1")])
+
+    with pytest.raises(ValueError, match="^no tournament with id 'nope'$"):
+        tournament_repo.get_by_id_or_raise("nope")
+
+
 def test_status_survives_round_trip(tournament_repo):
     tournament = make_tournament("t1")
     tournament.status = TournamentStatus.REGISTRATION_OPEN

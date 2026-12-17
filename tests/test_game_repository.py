@@ -64,6 +64,13 @@ def test_get_by_id_missing_returns_none(game_repo):
     assert game_repo.get_by_id("nope") is None
 
 
+def test_get_by_id_or_raise_missing_raises(game_repo):
+    game_repo.save_all([make_game("g1")])
+
+    with pytest.raises(ValueError, match="^no game with id 'nope'$"):
+        game_repo.get_by_id_or_raise("nope")
+
+
 def test_list_by_tournament(game_repo):
     t1_round1 = make_game("g1", tournament_id="t1", round=1)
     t2_round1 = make_game("g2", tournament_id="t2", round=1)
