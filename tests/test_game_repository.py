@@ -164,14 +164,18 @@ def test_add_and_add_many_give_the_same_exact_error(game_repo):
 
 
 def test_add_many_writes_the_file_only_once(game_repo, monkeypatch):
-    # Pairing a round saves all its games together, so a round can't end up
-    # half-saved: add_many must call save_all exactly once.
+    # Pairing a round saves all its games in one call to save_all, rather
+    # than one call per game. (The write itself is not crash-proof: that is
+    # a separate question about save_all.)
     game_repo.add(make_game("g1"))
     calls = []
     original_save_all = game_repo.save_all
-    monkeypatch.setattr(
-        game_repo, "save_all", lambda items: (calls.append(items), original_save_all(items))
-    )
+
+    def counting_save_all(items):
+        calls.append(items)
+        original_save_all(items)
+
+    monkeypatch.setattr(game_repo, "save_all", counting_save_all)
 
     game_repo.add_many([make_game("g2"), make_game("g3", round=2)])
 

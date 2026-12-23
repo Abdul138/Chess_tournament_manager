@@ -120,9 +120,11 @@ class BaseRepository[T: BaseModel]:
     def _add_all(self, new_items: list[T]) -> None:
         """Save new items after the stored ones, with a single write to the file.
 
-        This is the one place the "adding" steps live (issue #52): load
-        everything, check the new ids, put the new items at the end, save.
-        add uses it for one item, GameRepository.add_many for a whole round.
+        The shared "adding" steps (issue #52): load everything, check the new
+        ids, put the new items at the end, save. add uses it for one item,
+        GameRepository.add_many for a whole round. UserRepository.add keeps
+        its own copy of these steps, because it also has to check the
+        username between loading and saving.
 
         Raises ValueError, and saves nothing, if any new item's id is already
         stored or appears twice in new_items.
