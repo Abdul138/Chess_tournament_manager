@@ -31,10 +31,7 @@ class GameRepository(BaseRepository[Game]):
         Raises ValueError, and saves nothing, if any game's id is already
         stored or appears twice in games.
         """
-        all_games = self.load_all()
-        self._check_new_ids(all_games, games)
-        all_games.extend(games)
-        self.save_all(all_games)
+        self._add_all(games)
 
     def update(self, game: Game) -> None:
         """Replace the stored game that has the same id (e.g. to record a result).

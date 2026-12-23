@@ -117,13 +117,31 @@ class BaseRepository[T: BaseModel]:
                 raise ValueError(f"id {item.id!r} is already taken")
             seen.add(item.id)
 
+    def _add_all(self, new_items: list[T]) -> None:
+        """Save new items after the stored ones, with a single write to the file.
+
+        The shared "adding" steps (issue #52): load everything, check the new
+        ids, put the new items at the end, save. add uses it for one item,
+        GameRepository.add_many for a whole round. UserRepository.add keeps
+        its own copy of these steps, because it also has to check the
+        username between loading and saving.
+
+        Raises ValueError, and saves nothing, if any new item's id is already
+        stored or appears twice in new_items.
+
+        Like _replace and _delete, this is a helper for subclasses. It is not
+        public, so only games get an add_many: UserRepository.add also checks
+        that the username is free, and a public "add many" would skip that.
+        """
+        items = self.load_all()
+        self._check_new_ids(items, new_items)
+        items.extend(new_items)
+        self.save_all(items)
+
     def add(self, item: T) -> None:
         """Save one new item.
 
         Raises ValueError, and saves nothing, if an item with the same id
         already exists.
         """
-        items = self.load_all()
-        self._check_new_ids(items, [item])
-        items.append(item)
-        self.save_all(items)
+        self._add_all([item])
