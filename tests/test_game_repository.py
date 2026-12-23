@@ -150,3 +150,38 @@ def test_add_many_refuses_same_id_twice_in_one_batch(game_repo):
         game_repo.add_many([make_game("g1"), make_game("g1", round=2)])
 
     assert game_repo.load_all() == []
+
+
+def test_add_and_add_many_give_the_same_exact_error(game_repo):
+    # add and add_many share one rule for taken ids (issue #52), so the
+    # error message is exactly the same, naming the taken id.
+    game_repo.add(make_game("g1"))
+
+    with pytest.raises(ValueError, match=r"^id 'g1' is already taken$"):
+        game_repo.add(make_game("g1", round=2))
+    with pytest.raises(ValueError, match=r"^id 'g1' is already taken$"):
+        game_repo.add_many([make_game("g1", round=2)])
+
+
+def test_add_many_writes_the_file_only_once(game_repo, monkeypatch):
+    # Pairing a round saves all its games together, so a round can't end up
+    # half-saved: add_many must call save_all exactly once.
+    game_repo.add(make_game("g1"))
+    calls = []
+    original_save_all = game_repo.save_all
+    monkeypatch.setattr(
+        game_repo, "save_all", lambda items: (calls.append(items), original_save_all(items))
+    )
+
+    game_repo.add_many([make_game("g2"), make_game("g3", round=2)])
+
+    assert len(calls) == 1
+    assert [game.id for game in game_repo.load_all()] == ["g1", "g2", "g3"]
+
+
+def test_add_many_with_no_games_keeps_existing_games(game_repo):
+    game_repo.add(make_game("g1"))
+
+    game_repo.add_many([])
+
+    assert game_repo.load_all() == [make_game("g1")]
