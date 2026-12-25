@@ -36,7 +36,7 @@ result doesn't advance, and advancing doesn't pair the next round.
 from typing import Literal
 from uuid import uuid4
 
-from app.models import Game, Tournament, TournamentStatus
+from app.models import PLAYABLE_RESULTS, Game, Tournament, TournamentStatus
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
@@ -45,11 +45,11 @@ from app.services.standings import Standing, calculate_standings
 
 MIN_PLAYERS_TO_START = 2
 
-# The results an organizer can enter for a played game. "bye" is not here:
-# byes get their result automatically when the round is paired.
-# A forfeit (a player didn't show up) is entered as a win for the other
-# player, "1-0" or "0-1" (decided in issue #17).
-PLAYABLE_RESULTS = ("1-0", "0-1", "1/2-1/2")
+# The results an organizer can enter for a played game are PLAYABLE_RESULTS,
+# defined next to the Game model (issue #54). "bye" is not one of them: byes
+# get their result automatically when the round is paired. A forfeit (a
+# player didn't show up) is entered as a win for the other player, "1-0" or
+# "0-1" (decided in issue #17).
 
 
 class TournamentService:

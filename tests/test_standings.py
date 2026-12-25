@@ -1,7 +1,7 @@
 import pytest
 
-from app.models import Game
-from app.services.standings import Standing, calculate_standings, total_points
+from app.models import PLAYABLE_RESULTS, Game
+from app.services.standings import RESULT_POINTS, Standing, calculate_standings, total_points
 
 
 # ---------- Helpers ----------
@@ -24,6 +24,14 @@ def order(standings):
 
 def ranks(standings):
     return [row.rank for row in standings]
+
+
+# ---------- The points table ----------
+
+def test_result_points_covers_exactly_the_playable_results():
+    # Issue #54: the list of results lives next to the Game model. The points
+    # table must have one entry for each of them, no more and no fewer.
+    assert set(RESULT_POINTS) == set(PLAYABLE_RESULTS)
 
 
 # ---------- Points ----------
