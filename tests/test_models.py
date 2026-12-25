@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.models import Game, Tournament, TournamentStatus, User
+from app.models import PLAYABLE_RESULTS, Game, Tournament, TournamentStatus, User
 
 
 # ---------- User ----------
@@ -60,6 +60,10 @@ def test_create_bye():
 def test_player_cannot_play_themselves():
     with pytest.raises(ValidationError):
         Game(id="g1", tournament_id="t1", round=1, white_id="u1", black_id="u1")
+
+
+def test_playable_results():
+    assert PLAYABLE_RESULTS == ("1-0", "0-1", "1/2-1/2")
 
 
 @pytest.mark.parametrize("result", ["1-0", "0-1", "1/2-1/2"])

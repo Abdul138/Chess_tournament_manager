@@ -31,10 +31,12 @@ Details the issue didn't spell out, chosen here (see the PR for #20):
 from collections import defaultdict
 from dataclasses import dataclass
 
-from app.models import Game
+from app.models import Game, PlayableResult
 
 # Points each side gets for a result: (white's points, black's points).
-RESULT_POINTS = {
+# It has one entry for each of the PLAYABLE_RESULTS listed next to the Game
+# model (issue #54); a test checks that the two always match.
+RESULT_POINTS: dict[PlayableResult, tuple[float, float]] = {
     "1-0": (1.0, 0.0),
     "0-1": (0.0, 1.0),
     "1/2-1/2": (0.5, 0.5),
