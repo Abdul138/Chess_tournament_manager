@@ -18,20 +18,20 @@ def by_player(standings):
     return {row.player_id: row for row in standings}
 
 
-# ---------- The points table ----------
-
-def test_result_points_covers_exactly_the_playable_results():
-    # Issue #54: the list of results lives next to the Game model. The points
-    # table must have one entry for each of them, no more and no fewer.
-    assert set(RESULT_POINTS) == set(PLAYABLE_RESULTS)
-
-
 def order(standings):
     return [row.player_id for row in standings]
 
 
 def ranks(standings):
     return [row.rank for row in standings]
+
+
+# ---------- The points table ----------
+
+def test_result_points_covers_exactly_the_playable_results():
+    # Issue #54: the list of results lives next to the Game model. The points
+    # table must have one entry for each of them, no more and no fewer.
+    assert set(RESULT_POINTS) == set(PLAYABLE_RESULTS)
 
 
 # ---------- Points ----------

@@ -3,12 +3,8 @@ from typing import Literal, Self, get_args
 from pydantic import BaseModel, Field, model_validator
 
 # The results of a game that was actually played: white won, black won, or a
-# draw. This is the one place they are written down (issue #54):
-# - Game.result below allows these plus "bye".
-# - TournamentService.record_result only lets an organizer enter these
-#   ("bye" is set automatically when a round is paired).
-# - standings.RESULT_POINTS gives the points for each of them (a test checks
-#   it covers exactly these).
+# draw. This is the one place they are written down (issue #54); the Game
+# model, record_result and the standings all use them.
 PlayableResult = Literal["1-0", "0-1", "1/2-1/2"]
 
 # The same values as a tuple, for checking at runtime: ("1-0", "0-1", "1/2-1/2").
