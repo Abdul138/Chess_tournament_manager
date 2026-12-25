@@ -62,9 +62,17 @@ def test_player_cannot_play_themselves():
         Game(id="g1", tournament_id="t1", round=1, white_id="u1", black_id="u1")
 
 
-def test_invalid_result_raises():
+@pytest.mark.parametrize("result", ["1-0", "0-1", "1/2-1/2"])
+def test_game_accepts_each_playable_result(result):
+    game = Game(id="g1", tournament_id="t1", round=1, white_id="u1", black_id="u2", result=result)
+
+    assert game.result == result
+
+
+@pytest.mark.parametrize("result", ["2-0", "draw", "1/2", "", "BYE"])
+def test_invalid_result_raises(result):
     with pytest.raises(ValidationError):
-        Game(id="g1", tournament_id="t1", round=1, white_id="u1", black_id="u2", result="2-0")
+        Game(id="g1", tournament_id="t1", round=1, white_id="u1", black_id="u2", result=result)
 
 
 def test_bye_result_requires_no_black_player():

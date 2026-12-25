@@ -603,8 +603,11 @@ def test_record_result_for_an_earlier_round(tournament_service, game_repo):
 def test_record_invalid_result_raises(tournament_service, game_repo, result):
     _, games = paired_round_one(tournament_service)
 
-    with pytest.raises(ValueError, match="invalid result"):
+    with pytest.raises(ValueError) as error:
         tournament_service.record_result(games[0].id, result)
+
+    # The exact message, so moving the list of results elsewhere (#54) can't change it.
+    assert str(error.value) == f"invalid result {result!r}: it must be one of 1-0, 0-1, 1/2-1/2"
 
     assert game_repo.get_by_id(games[0].id).result is None
 
