@@ -168,6 +168,13 @@ def test_invalid_format_raises():
         Tournament(id="t1", name="X", organizer_id="o1", format="knockout", max_players=8, num_rounds=3)
 
 
+def test_format_accepts_exactly_round_robin_and_swiss():
+    # Pins the list of formats (issue #56): the JSON schema lists them in this order.
+    schema = Tournament.model_json_schema()["properties"]["format"]
+
+    assert schema["enum"] == ["round_robin", "swiss"]
+
+
 def test_max_players_below_two_raises():
     with pytest.raises(ValidationError):
         Tournament(id="t1", name="X", organizer_id="o1", format="swiss", max_players=1, num_rounds=3)
