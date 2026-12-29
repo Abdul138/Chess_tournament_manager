@@ -33,10 +33,9 @@ instead of advance_round. Nothing happens automatically: entering the last
 result doesn't advance, and advancing doesn't pair the next round.
 """
 
-from typing import Literal
 from uuid import uuid4
 
-from app.models import PLAYABLE_RESULTS, Game, Tournament, TournamentStatus
+from app.models import PLAYABLE_RESULTS, Game, Tournament, TournamentFormat, TournamentStatus
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
@@ -135,7 +134,7 @@ class TournamentService:
         self,
         name: str,
         organizer_id: str,
-        format: Literal["round_robin", "swiss"],
+        format: TournamentFormat,
         max_players: int,
         num_rounds: int | None = None,
     ) -> Tournament:
