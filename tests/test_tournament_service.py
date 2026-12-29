@@ -161,6 +161,16 @@ def test_create_with_invalid_details_raises_and_saves_nothing(tournament_service
     assert tournament_repo.load_all() == []
 
 
+def test_create_with_unknown_format_raises_and_saves_nothing(tournament_service, tournament_repo):
+    # Only "round_robin" and "swiss" exist (issue #56); the Tournament model rejects anything else.
+    with pytest.raises(ValueError, match="round_robin"):
+        tournament_service.create_tournament(
+            name="Open", organizer_id="o1", format="knockout", max_players=8, num_rounds=3,
+        )
+
+    assert tournament_repo.load_all() == []
+
+
 # ---------- get_tournament ----------
 
 def test_get_unknown_tournament_raises(tournament_service):

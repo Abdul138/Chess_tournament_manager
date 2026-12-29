@@ -4,6 +4,12 @@ from typing import Literal, Self
 from pydantic import BaseModel, Field, model_validator
 
 
+# The ways a tournament can be run. This is the one place they are written
+# down (issue #56): the Tournament model and TournamentService.create_tournament
+# both use it.
+TournamentFormat = Literal["round_robin", "swiss"]
+
+
 class TournamentStatus(StrEnum):
     DRAFT = "draft"
     REGISTRATION_OPEN = "registration_open"
@@ -16,7 +22,7 @@ class Tournament(BaseModel):
     id: str
     name: str
     organizer_id: str
-    format: Literal["round_robin", "swiss"]
+    format: TournamentFormat
     max_players: int = Field(ge=2)
     num_rounds: int | None = Field(default=None, ge=1)  # Swiss only; round robin calculates it
     status: TournamentStatus = TournamentStatus.DRAFT
