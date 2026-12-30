@@ -4,7 +4,7 @@ from app.models import TournamentStatus, User
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
-from app.services.pairing import round_robin_pairings
+from app.services.pairing import NoValidPairingError, round_robin_pairings
 from app.services.tournament_service import TournamentService, max_swiss_rounds
 
 
@@ -1162,3 +1162,111 @@ def test_start_round_robin_is_not_affected_by_the_swiss_limit(tournament_service
         tournament_service.register_player(tournament.id, player_id)
 
     assert tournament_service.start_tournament(tournament.id).total_rounds == 3
+
+
+# ---------- Finishing a Swiss early (issue #35) ----------
+# 6 players who draw every game get stuck in round 4: no pairing is left
+# without a rematch. The round limit (#35) stops anyone creating 4 rounds
+# for 6 players today, so these tests raise num_rounds directly in storage,
+# like a tournament saved before the limit existed.
+
+SIX_PLAYERS = {f"u{n}": 2000 - 10 * n for n in range(1, 7)}
+
+
+def swiss_stuck_after_round_three(service, user_repo):
+    """A 6-player Swiss set to 4 rounds, with rounds 1-3 all drawn (round 3 is current)."""
+    tournament = started_swiss(service, user_repo, SIX_PLAYERS, num_rounds=3)
+    stored = service.get_tournament(tournament.id)
+    stored.num_rounds = 4
+    service.repository.update(stored)
+    for round_number in (1, 2, 3):
+        for game in service.pair_current_round(tournament.id):
+            if game.black_id is not None:
+                service.record_result(game.id, "1/2-1/2")
+        if round_number < 3:
+            service.advance_round(tournament.id)
+    return service.get_tournament(tournament.id)
+
+
+def test_stuck_swiss_really_cannot_pair_round_four(tournament_service, user_repo):
+    tournament = swiss_stuck_after_round_three(tournament_service, user_repo)
+    tournament_service.advance_round(tournament.id)
+
+    with pytest.raises(NoValidPairingError):
+        tournament_service.pair_current_round(tournament.id)
+
+
+def test_finish_early_after_a_complete_round_when_next_round_cannot_be_paired(
+    tournament_service, user_repo
+):
+    tournament = swiss_stuck_after_round_three(tournament_service, user_repo)
+
+    finished = tournament_service.finish_tournament(tournament.id)
+
+    assert finished.status == TournamentStatus.FINISHED
+    assert finished.current_round == 3  # the last round that was played
+    assert tournament_service.get_tournament(tournament.id) == finished
+
+
+def test_finish_early_after_advancing_to_a_round_that_cannot_be_paired(
+    tournament_service, user_repo, game_repo
+):
+    tournament = swiss_stuck_after_round_three(tournament_service, user_repo)
+    tournament_service.advance_round(tournament.id)  # now round 4, which can't be paired
+
+    finished = tournament_service.finish_tournament(tournament.id)
+
+    assert finished.status == TournamentStatus.FINISHED
+    assert finished.current_round == 3  # back to the last round that was played
+    assert game_repo.list_by_tournament(tournament.id, round=4) == []
+
+
+def test_finish_early_needs_every_result_of_the_current_round(tournament_service, user_repo):
+    tournament = swiss_stuck_after_round_three(tournament_service, user_repo)
+    game = next(
+        g for g in tournament_service.game_repository.list_by_tournament(tournament.id, round=3)
+        if g.black_id is not None
+    )
+    game.result = None  # pretend this result hasn't been entered yet
+    tournament_service.game_repository.update(game)
+
+    with pytest.raises(ValueError, match="have no result yet"):
+        tournament_service.finish_tournament(tournament.id)
+    assert tournament_service.get_tournament(tournament.id).status == TournamentStatus.IN_PROGRESS
+
+
+def test_swiss_cannot_finish_early_when_the_next_round_can_be_paired(tournament_service, user_repo):
+    ratings = {f"u{n}": 2000 - 10 * n for n in range(1, 9)}  # 8 players, 4 rounds
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+    complete_current_round(tournament_service, tournament.id)
+
+    with pytest.raises(ValueError, match="round 1 of 4 is not the last round"):
+        tournament_service.finish_tournament(tournament.id)
+    assert tournament_service.get_tournament(tournament.id).status == TournamentStatus.IN_PROGRESS
+
+
+def test_unknown_player_is_not_a_reason_to_finish_early(tournament_service, user_repo):
+    ratings = {f"u{n}": 2000 - 10 * n for n in range(1, 5)}  # 4 players, 2 rounds
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+    complete_current_round(tournament_service, tournament.id)
+    stored = tournament_service.get_tournament(tournament.id)
+    stored.player_ids.append("ghost")  # registered, but not a real user
+    tournament_service.repository.update(stored)
+
+    with pytest.raises(ValueError, match="no user with id 'ghost'"):
+        tournament_service.finish_tournament(tournament.id)
+    assert tournament_service.get_tournament(tournament.id).status == TournamentStatus.IN_PROGRESS
+
+
+def test_normal_swiss_finish_does_not_try_to_pair_another_round(tournament_service, user_repo):
+    ratings = {f"u{n}": 2000 - 10 * n for n in range(1, 5)}  # 4 players, 2 rounds
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+    play_all_rounds(tournament_service, tournament)
+    stored = tournament_service.get_tournament(tournament.id)
+    stored.player_ids.append("ghost")  # would break pairing, but no pairing is needed
+    tournament_service.repository.update(stored)
+
+    finished = tournament_service.finish_tournament(tournament.id)
+
+    assert finished.status == TournamentStatus.FINISHED
+    assert finished.current_round == 2

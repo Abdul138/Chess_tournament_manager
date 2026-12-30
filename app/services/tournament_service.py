@@ -29,7 +29,8 @@ started by the organizer (decided in issues #14 and #18):
     pair_current_round  ->  record_result (once per game)  ->  advance_round
 
 After the last round's results are in, the organizer calls finish_tournament
-instead of advance_round. Nothing happens automatically: entering the last
+instead of advance_round. A Swiss tournament can also be finished early if
+the next round can't be paired without a rematch (decided in #35). Nothing happens automatically: entering the last
 result doesn't advance, and advancing doesn't pair the next round.
 """
 
@@ -39,7 +40,7 @@ from app.models import PLAYABLE_RESULTS, Game, Tournament, TournamentFormat, Tou
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
-from app.services.pairing import round_robin_pairings, swiss_pairings
+from app.services.pairing import NoValidPairingError, round_robin_pairings, swiss_pairings
 from app.services.standings import Standing, calculate_standings
 
 MIN_PLAYERS_TO_START = 2
@@ -390,9 +391,19 @@ class TournamentService:
         Finishing is its own action, called by the organizer (decided in issue #18).
         current_round stays at the last round.
 
+        Finishing early (Swiss only, decided in #35): if the next round can't
+        be paired without a rematch, the organizer may finish before the last
+        round. That works in either of these situations:
+        - the current round is complete and the next one can't be paired, or
+        - advance_round already moved on, and the current round can't be
+          paired (it has no games). current_round then goes back to the last
+          round that was played.
+        Only a NoValidPairingError from swiss_pairings counts as "can't be
+        paired"; other errors, such as an unknown player, are raised.
+
         Raises ValueError if the tournament isn't in progress, the current
-        round isn't the last one, or the last round hasn't been paired or
-        still has games without a result.
+        round isn't the last one (and it can't finish early), or the current
+        round hasn't been paired or has games without a result.
 
         Once finished, results can no longer be entered or corrected, because
         record_result needs the tournament to be in progress.
@@ -400,16 +411,51 @@ class TournamentService:
         tournament = self._get_tournament_in_status(
             tournament_id, TournamentStatus.IN_PROGRESS, "finish"
         )
-        if tournament.current_round < tournament.total_rounds:
-            raise ValueError(
-                f"cannot finish: round {tournament.current_round} of "
-                f"{tournament.total_rounds} is not the last round"
-            )
-        self._require_current_round_complete(tournament, "finish")
+        if not self._finish_early_if_stuck(tournament):
+            if tournament.current_round < tournament.total_rounds:
+                raise ValueError(
+                    f"cannot finish: round {tournament.current_round} of "
+                    f"{tournament.total_rounds} is not the last round"
+                )
+            self._require_current_round_complete(tournament, "finish")
 
         tournament.status = TournamentStatus.FINISHED
         self.repository.update(tournament)
         return tournament
+
+    def _finish_early_if_stuck(self, tournament: Tournament) -> bool:
+        """Return True if this Swiss is stuck, so it may finish early (decided in #35).
+
+        "Stuck" means the next round can't be paired without a rematch
+        (NoValidPairingError). The next round is the current one if it has
+        no games yet (advance_round already moved on), otherwise the one
+        after it. In the first case, current_round is set back to the last
+        round that was played, in memory; finish_tournament saves it.
+
+        Returns False for round robin, or if the next round can be paired.
+        Raises ValueError if the current round has games without a result
+        (they must be entered before finishing), or if pairing fails for
+        another reason, such as a player who isn't a known user.
+        """
+        if tournament.format != "swiss":
+            return False
+
+        round_number = tournament.current_round
+        current_round_paired = bool(
+            self.game_repository.list_by_tournament(tournament.id, round=round_number)
+        )
+        if current_round_paired and round_number >= tournament.total_rounds:
+            return False  # the last round was played: the normal finish applies
+        if current_round_paired:
+            self._require_current_round_complete(tournament, "finish")
+
+        try:
+            self._swiss_pairs(tournament)
+        except NoValidPairingError:
+            if not current_round_paired:
+                tournament.current_round = round_number - 1
+            return True
+        return False
 
     def cancel_tournament(self, tournament_id: str) -> Tournament:
         """Cancel a tournament that hasn't finished yet.

@@ -14,6 +14,16 @@ from app.models import Game
 from app.services.standings import total_points
 
 
+class NoValidPairingError(ValueError):
+    """Raised by swiss_pairings when no pairing follows the rules.
+
+    Every option would mean a rematch or a second bye. It is a kind of
+    ValueError, so code that catches ValueError still catches it, but
+    finish_tournament can tell it apart from other errors (decided in #35:
+    the organizer may finish early when the next round can't be paired).
+    """
+
+
 def round_robin_pairings(
     player_ids: list[str],
     round_number: int,
@@ -128,10 +138,10 @@ def swiss_pairings(
 
     If rules 3 and 4 can't both be met (for example, more rounds than the
     players can play without meeting twice), it tries the next-best choices.
-    If no pairing works at all, it raises ValueError.
+    If no pairing works at all, it raises NoValidPairingError.
 
-    Raises ValueError if a player id is repeated, a player has no rating, or
-    no valid pairing exists.
+    Raises ValueError if a player id is repeated or a player has no rating,
+    and NoValidPairingError (a kind of ValueError) if no valid pairing exists.
     """
     if len(player_ids) != len(set(player_ids)):
         raise ValueError("player ids must be unique")
@@ -217,7 +227,7 @@ def _pick_bye_and_pair(
         pairs = _pair_score_groups(to_pair, points, history.opponents, dead_ends=set())
         if pairs is not None:
             return bye_player, pairs
-    raise ValueError(
+    raise NoValidPairingError(
         "no valid Swiss pairing: every option would mean a rematch or a second bye"
     )
 
