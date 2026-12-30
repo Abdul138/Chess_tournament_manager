@@ -1,6 +1,7 @@
-"""Auth service: password hashing and JWT login tokens.
+"""Auth service: password hashing, JWT login tokens, registering and logging in.
 
-The password part comes first; the JWT part is further down.
+The password part comes first, then the JWT part, then register_user and
+authenticate_user, which the /auth routes use.
 
 We never store a user's real password. Instead we store a *hash*: the result
 of running the password through a one-way function. At login we hash the
@@ -23,14 +24,18 @@ without breaking passwords that were already saved.
 """
 
 import base64
+import functools
 import hashlib
 import hmac
 import json
 import re
 import secrets
 import time
+from uuid import uuid4
 
 from app.config import get_jwt_secret
+from app.models import User
+from app.repositories.user_repository import UserRepository
 
 # ---------- Settings ----------
 # n = CPU/memory cost, r = block size, p = parallelism. Memory used is about
@@ -222,3 +227,78 @@ def decode_access_token(token: str) -> dict:
     if _now() >= expires_at:
         raise ValueError("token has expired")
     return payload
+
+
+# =====================================================================
+# Registering and logging in
+# =====================================================================
+# These two functions are what the /auth routes call. They hold the rules
+# (decided in issue #28); the routes only turn HTTP requests into calls and
+# errors into HTTP status codes. Username and password *format* rules
+# (length, allowed characters) are checked by the route's request model
+# before we get here.
+
+# Everyone signs up as a player. Organizers are set by hand in
+# data/users.json for now, so users can't pick their own role (#28).
+DEFAULT_ROLE = "player"
+
+
+class UsernameTakenError(ValueError):
+    """Raised by register_user when the username is already in use."""
+
+
+class InvalidCredentialsError(ValueError):
+    """Raised by authenticate_user for a wrong username OR a wrong password.
+
+    It is the same error for both on purpose, so the login route can't give
+    away which usernames exist (decided in #28).
+    """
+
+
+@functools.cache
+def _dummy_hash() -> str:
+    """A real hash of a random password, made once and then reused.
+
+    authenticate_user checks the password against this when the username
+    doesn't exist, so a wrong username takes as long as a wrong password.
+    Otherwise an attacker could time the login and learn which usernames exist.
+    """
+    return hash_password(secrets.token_hex(16))
+
+
+def register_user(user_repo: UserRepository, username: str, password: str) -> User:
+    """Create a new player account and return it.
+
+    The password is hashed before saving; the plain password is never stored.
+    Raises UsernameTakenError if the username is taken, ignoring upper/lower
+    case (UserRepository checks this, see #22).
+    """
+    if user_repo.get_by_username(username) is not None:
+        raise UsernameTakenError(f"username {username!r} is already taken")
+    user = User(
+        id=uuid4().hex,  # a random, unique id like "3f2b9c..."
+        username=username,
+        password_hash=hash_password(password),
+        role=DEFAULT_ROLE,
+    )
+    try:
+        user_repo.add(user)
+    except ValueError as error:
+        # Someone else took the name between our check and the save.
+        raise UsernameTakenError(str(error)) from error
+    return user
+
+
+def authenticate_user(user_repo: UserRepository, username: str, password: str) -> User:
+    """Return the user if username and password are right.
+
+    The username ignores upper/lower case, like everywhere else (#22).
+    Raises InvalidCredentialsError otherwise, whichever of the two was wrong.
+    """
+    user = user_repo.get_by_username(username)
+    if user is None:
+        verify_password(password, _dummy_hash())  # same work as a real check, result ignored
+        raise InvalidCredentialsError("invalid username or password")
+    if not verify_password(password, user.password_hash):
+        raise InvalidCredentialsError("invalid username or password")
+    return user

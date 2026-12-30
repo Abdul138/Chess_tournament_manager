@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.config import get_jwt_secret
+from app.routes import auth
 
 
 @asynccontextmanager
@@ -18,6 +19,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Chess Tournament Manager", lifespan=lifespan)
+app.include_router(auth.router)  # /auth/register and /auth/login
 
 
 @app.get("/health")

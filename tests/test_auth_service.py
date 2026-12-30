@@ -9,11 +9,16 @@ import pytest
 
 from app.config import DATA_DIR
 from app.services import auth_service
+from app.models import User
 from app.services.auth_service import (
     TOKEN_LIFETIME_SECONDS,
+    InvalidCredentialsError,
+    UsernameTakenError,
+    authenticate_user,
     create_access_token,
     decode_access_token,
     hash_password,
+    register_user,
     verify_password,
 )
 
@@ -300,3 +305,81 @@ def test_create_token_needs_jwt_secret(monkeypatch, tmp_path):
 
     with pytest.raises(RuntimeError, match="JWT_SECRET is not set"):
         create_access_token("user-1", "player")
+
+
+# ---------- register_user ----------
+# user_repo comes from conftest.py: a UserRepository in a temporary folder.
+
+def test_register_user_saves_a_player_with_a_hashed_password(user_repo):
+    user = register_user(user_repo, "Hikaru", "password123")
+
+    saved = user_repo.get_by_id(user.id)
+    assert saved == user
+    assert saved.username == "Hikaru"
+    assert saved.role == "player"  # everyone starts as a player (#28)
+    assert saved.rating == 1000
+    assert "password123" not in saved.password_hash
+    assert verify_password("password123", saved.password_hash)
+
+
+def test_register_user_gives_each_user_a_different_id(user_repo):
+    first = register_user(user_repo, "first", "password123")
+    second = register_user(user_repo, "second", "password123")
+
+    assert first.id != second.id
+
+
+def test_register_user_refuses_a_taken_username_ignoring_case(user_repo):
+    register_user(user_repo, "Magnus", "password123")
+
+    with pytest.raises(UsernameTakenError):
+        register_user(user_repo, "MAGNUS", "different-password")
+    assert len(user_repo.load_all()) == 1
+
+
+def test_register_user_turns_a_lost_race_into_username_taken(user_repo, monkeypatch):
+    # Pretend another request saved "Magnus" right after our own check.
+    monkeypatch.setattr(user_repo, "get_by_username", lambda username: None)
+    user_repo.add(User(id="other", username="Magnus", password_hash="x", role="player"))
+
+    with pytest.raises(UsernameTakenError):
+        register_user(user_repo, "magnus", "password123")
+
+
+# ---------- authenticate_user ----------
+
+def test_authenticate_user_returns_the_user_for_the_right_password(user_repo):
+    user = register_user(user_repo, "Magnus", "password123")
+
+    assert authenticate_user(user_repo, "Magnus", "password123") == user
+
+
+def test_authenticate_user_ignores_username_case(user_repo):
+    user = register_user(user_repo, "Magnus", "password123")
+
+    assert authenticate_user(user_repo, "magnus", "password123") == user
+
+
+def test_authenticate_user_refuses_a_wrong_password(user_repo):
+    register_user(user_repo, "Magnus", "password123")
+
+    with pytest.raises(InvalidCredentialsError):
+        authenticate_user(user_repo, "Magnus", "wrong-password")
+
+
+def test_authenticate_user_refuses_an_unknown_username(user_repo):
+    with pytest.raises(InvalidCredentialsError):
+        authenticate_user(user_repo, "nobody", "password123")
+
+
+def test_unknown_username_still_checks_a_password(user_repo, monkeypatch):
+    # So a wrong username takes as long as a wrong password (no timing leak).
+    calls = []
+    real_verify = auth_service.verify_password
+    monkeypatch.setattr(
+        auth_service, "verify_password", lambda plain, stored: calls.append(plain) or real_verify(plain, stored)
+    )
+
+    with pytest.raises(InvalidCredentialsError):
+        authenticate_user(user_repo, "nobody", "password123")
+    assert calls == ["password123"]
