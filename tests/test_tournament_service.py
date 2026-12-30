@@ -1173,19 +1173,22 @@ def test_start_round_robin_is_not_affected_by_the_swiss_limit(tournament_service
 SIX_PLAYERS = {f"u{n}": 2000 - 10 * n for n in range(1, 7)}
 
 
-def swiss_stuck_after_round_three(service, user_repo):
-    """A 6-player Swiss set to 4 rounds, with rounds 1-3 all drawn (round 3 is current)."""
-    tournament = started_swiss(service, user_repo, SIX_PLAYERS, num_rounds=3)
+def swiss_played_with_more_rounds(service, user_repo, ratings, num_rounds, played, result):
+    """A Swiss with num_rounds raised in storage, and its first `played` rounds all ending in result."""
+    tournament = started_swiss(service, user_repo, ratings)
     stored = service.get_tournament(tournament.id)
-    stored.num_rounds = 4
+    stored.num_rounds = num_rounds
     service.repository.update(stored)
-    for round_number in (1, 2, 3):
-        for game in service.pair_current_round(tournament.id):
-            if game.black_id is not None:
-                service.record_result(game.id, "1/2-1/2")
-        if round_number < 3:
+    for round_number in range(1, played + 1):
+        complete_current_round(service, tournament.id, result)
+        if round_number < played:
             service.advance_round(tournament.id)
     return service.get_tournament(tournament.id)
+
+
+def swiss_stuck_after_round_three(service, user_repo, num_rounds=4):
+    """A 6-player Swiss with rounds 1-3 all drawn (round 3 is current); round 4 can't be paired."""
+    return swiss_played_with_more_rounds(service, user_repo, SIX_PLAYERS, num_rounds, 3, "1/2-1/2")
 
 
 def test_stuck_swiss_really_cannot_pair_round_four(tournament_service, user_repo):
@@ -1230,7 +1233,7 @@ def test_finish_early_needs_every_result_of_the_current_round(tournament_service
     game.result = None  # pretend this result hasn't been entered yet
     tournament_service.game_repository.update(game)
 
-    with pytest.raises(ValueError, match="have no result yet"):
+    with pytest.raises(ValueError, match="1 game\\(s\\) in round 3 have no result yet"):
         tournament_service.finish_tournament(tournament.id)
     assert tournament_service.get_tournament(tournament.id).status == TournamentStatus.IN_PROGRESS
 
@@ -1270,3 +1273,50 @@ def test_normal_swiss_finish_does_not_try_to_pair_another_round(tournament_servi
 
     assert finished.status == TournamentStatus.FINISHED
     assert finished.current_round == 2
+
+
+def test_finish_early_after_advancing_to_a_stuck_round_that_is_not_the_last(
+    tournament_service, user_repo
+):
+    tournament = swiss_stuck_after_round_three(tournament_service, user_repo, num_rounds=5)
+    tournament_service.advance_round(tournament.id)  # round 4 of 5, which can't be paired
+
+    finished = tournament_service.finish_tournament(tournament.id)
+
+    assert finished.status == TournamentStatus.FINISHED
+    assert finished.current_round == 3
+
+
+def test_finish_early_with_an_odd_number_of_players(tournament_service, user_repo):
+    # 7 players where black always wins get stuck in round 6 (byes included).
+    ratings = {f"u{n}": 2000 - 10 * n for n in range(1, 8)}
+    tournament = swiss_played_with_more_rounds(
+        tournament_service, user_repo, ratings, num_rounds=6, played=5, result="0-1"
+    )
+
+    finished = tournament_service.finish_tournament(tournament.id)
+
+    assert finished.status == TournamentStatus.FINISHED
+    assert finished.current_round == 5
+
+
+def test_swiss_last_round_that_can_be_paired_must_still_be_played(tournament_service, user_repo):
+    ratings = {f"u{n}": 2000 - 10 * n for n in range(1, 5)}  # 4 players, 2 rounds
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+    complete_current_round(tournament_service, tournament.id)
+    tournament_service.advance_round(tournament.id)  # round 2, the last, not paired yet
+
+    with pytest.raises(ValueError, match="round 2 has not been paired yet"):
+        tournament_service.finish_tournament(tournament.id)
+    assert tournament_service.get_tournament(tournament.id).current_round == 2
+
+
+def test_swiss_missing_results_before_the_last_round_still_say_not_the_last_round(
+    tournament_service, user_repo
+):
+    ratings = {f"u{n}": 2000 - 10 * n for n in range(1, 9)}  # 8 players, 4 rounds
+    tournament = started_swiss(tournament_service, user_repo, ratings)
+    tournament_service.pair_current_round(tournament.id)  # no results entered
+
+    with pytest.raises(ValueError, match="round 1 of 4 is not the last round"):
+        tournament_service.finish_tournament(tournament.id)
