@@ -1097,6 +1097,14 @@ def test_create_swiss_refuses_too_many_rounds_and_saves_nothing(tournament_servi
     assert tournament_repo.load_all() == []
 
 
+def test_create_swiss_with_too_few_places_gives_the_models_message(tournament_service):
+    # The model's "at least 2 players" check comes before the round limit.
+    with pytest.raises(ValueError, match="max_players"):
+        tournament_service.create_tournament(
+            name="Open", organizer_id="o1", format="swiss", max_players=1, num_rounds=1,
+        )
+
+
 def test_round_robin_is_not_affected_by_the_swiss_limit(tournament_service):
     tournament = tournament_service.create_tournament(
         name="RR", organizer_id="o1", format="round_robin", max_players=4,

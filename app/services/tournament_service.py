@@ -56,6 +56,7 @@ def max_swiss_rounds(player_count: int) -> int:
     """
     return player_count // 2
 
+
 # The results an organizer can enter for a played game are PLAYABLE_RESULTS,
 # defined next to the Game model (issue #54). "bye" is not one of them: byes
 # get their result automatically when the round is paired. A forfeit (a
@@ -160,13 +161,6 @@ class TournamentService:
         ValueError (decided in #35). start_tournament checks again with the
         real number of players.
         """
-        if format == "swiss" and num_rounds is not None:
-            limit = max_swiss_rounds(max_players)
-            if num_rounds > limit:
-                raise ValueError(
-                    f"a Swiss tournament for {max_players} players can have at most "
-                    f"{limit} rounds (got {num_rounds})"
-                )
         tournament = Tournament(
             id=uuid4().hex,  # a random, unique id like "3f2b9c..."
             name=name,
@@ -175,6 +169,15 @@ class TournamentService:
             max_players=max_players,
             num_rounds=num_rounds,
         )
+        # Checked after the model, so the model's own checks (e.g. at least 2
+        # players, whole numbers) come first and give their usual messages.
+        if tournament.format == "swiss":
+            limit = max_swiss_rounds(tournament.max_players)
+            if tournament.num_rounds > limit:
+                raise ValueError(
+                    f"a Swiss tournament for {tournament.max_players} players can have at most "
+                    f"{limit} rounds (got {tournament.num_rounds})"
+                )
         self.repository.add(tournament)
         return tournament
 
