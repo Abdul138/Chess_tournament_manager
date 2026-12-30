@@ -5,7 +5,7 @@ from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
 from app.services.pairing import round_robin_pairings
-from app.services.tournament_service import TournamentService
+from app.services.tournament_service import TournamentService, max_swiss_rounds
 
 
 # ---------- Helpers ----------
@@ -92,11 +92,14 @@ def cancelled_tournament(service):
     return service.cancel_tournament(tournament.id)
 
 
-def started_swiss(service, user_repo, ratings, num_rounds=3):
+def started_swiss(service, user_repo, ratings, num_rounds=None):
     """Save a user for each rating, then create, fill and start a Swiss tournament.
 
     ratings maps player id to rating; players register in that order.
+    num_rounds defaults to the most the rules allow (half the players, #35).
     """
+    if num_rounds is None:
+        num_rounds = max_swiss_rounds(len(ratings))
     for player_id, rating in ratings.items():
         user_repo.add(User(id=player_id, username=player_id, password_hash="x",
                            role="player", rating=rating))
@@ -1022,7 +1025,7 @@ def test_swiss_round_two_uses_round_one_results(tournament_service, user_repo):
 
 
 def test_swiss_full_tournament_can_be_finished(tournament_service, user_repo, game_repo):
-    ratings = {f"u{n}": 1000 + 10 * n for n in range(1, 6)}  # 5 players, 3 rounds
+    ratings = {f"u{n}": 1000 + 10 * n for n in range(1, 8)}  # 7 players, 3 rounds
     tournament = started_swiss(tournament_service, user_repo, ratings, num_rounds=3)
 
     play_all_rounds(tournament_service, tournament)
@@ -1068,3 +1071,94 @@ def test_swiss_unknown_player_raises_and_saves_nothing(tournament_service, user_
         tournament_service.pair_current_round(tournament.id)
 
     assert game_repo.load_all() == []
+
+
+# ---------- Swiss round limit (issue #35) ----------
+
+@pytest.mark.parametrize("players, rounds", [(2, 1), (3, 1), (4, 2), (7, 3), (16, 8)])
+def test_max_swiss_rounds_is_half_the_players_rounded_down(players, rounds):
+    assert max_swiss_rounds(players) == rounds
+
+
+def test_create_swiss_accepts_rounds_up_to_the_limit(tournament_service):
+    tournament = tournament_service.create_tournament(
+        name="Open", organizer_id="o1", format="swiss", max_players=8, num_rounds=4,
+    )
+
+    assert tournament.num_rounds == 4
+
+
+def test_create_swiss_refuses_too_many_rounds_and_saves_nothing(tournament_service, tournament_repo):
+    with pytest.raises(ValueError, match="8 players can have at most 4 rounds"):
+        tournament_service.create_tournament(
+            name="Open", organizer_id="o1", format="swiss", max_players=8, num_rounds=5,
+        )
+
+    assert tournament_repo.load_all() == []
+
+
+def test_create_swiss_with_too_few_places_gives_the_models_message(tournament_service):
+    # The model's "at least 2 players" check comes before the round limit.
+    with pytest.raises(ValueError, match="max_players"):
+        tournament_service.create_tournament(
+            name="Open", organizer_id="o1", format="swiss", max_players=1, num_rounds=1,
+        )
+
+
+def test_round_robin_is_not_affected_by_the_swiss_limit(tournament_service):
+    tournament = tournament_service.create_tournament(
+        name="RR", organizer_id="o1", format="round_robin", max_players=4,
+    )
+
+    assert tournament.total_rounds == 0  # no players yet; derived from players later
+
+
+def open_swiss_with_players(service, user_repo, player_count, max_players, num_rounds):
+    """A Swiss tournament with registration open and player_count players registered."""
+    tournament = service.create_tournament(
+        name="Club Swiss", organizer_id="o1", format="swiss",
+        max_players=max_players, num_rounds=num_rounds,
+    )
+    service.open_registration(tournament.id)
+    for n in range(1, player_count + 1):
+        user_repo.add(User(id=f"u{n}", username=f"u{n}", password_hash="x", role="player"))
+        service.register_player(tournament.id, f"u{n}")
+    return tournament
+
+
+def test_start_swiss_checks_rounds_against_the_players_who_registered(tournament_service, user_repo):
+    # Room for 10 players and 5 rounds, but only 6 signed up: 5 rounds would need 10.
+    tournament = open_swiss_with_players(tournament_service, user_repo, 6, max_players=10, num_rounds=5)
+
+    with pytest.raises(ValueError, match="5 Swiss rounds need at least 10 players, but only 6 registered"):
+        tournament_service.start_tournament(tournament.id)
+
+    stored = tournament_service.get_tournament(tournament.id)
+    assert stored.status == TournamentStatus.REGISTRATION_OPEN  # nothing changed
+
+
+def test_start_swiss_works_with_enough_players(tournament_service, user_repo):
+    tournament = open_swiss_with_players(tournament_service, user_repo, 6, max_players=10, num_rounds=3)
+
+    started = tournament_service.start_tournament(tournament.id)
+
+    assert started.status == TournamentStatus.IN_PROGRESS
+
+
+def test_start_swiss_does_not_count_withdrawn_players(tournament_service, user_repo):
+    tournament = open_swiss_with_players(tournament_service, user_repo, 6, max_players=10, num_rounds=3)
+    tournament_service.withdraw_player(tournament.id, "u6")  # 5 left: at most 2 rounds
+
+    with pytest.raises(ValueError, match="only 5 registered"):
+        tournament_service.start_tournament(tournament.id)
+
+
+def test_start_round_robin_is_not_affected_by_the_swiss_limit(tournament_service, user_repo):
+    tournament = tournament_service.create_tournament(
+        name="RR", organizer_id="o1", format="round_robin", max_players=3,
+    )
+    tournament_service.open_registration(tournament.id)
+    for player_id in ("a", "b", "c"):
+        tournament_service.register_player(tournament.id, player_id)
+
+    assert tournament_service.start_tournament(tournament.id).total_rounds == 3

@@ -44,6 +44,19 @@ from app.services.standings import Standing, calculate_standings
 
 MIN_PLAYERS_TO_START = 2
 
+
+def max_swiss_rounds(player_count: int) -> int:
+    """The most rounds a Swiss tournament may have for this many players.
+
+    Swiss never allows rematches (#29), so with too many rounds for the
+    number of players, a round can become impossible to pair. Measured with
+    random results, that happened in about 1 of 5 small tournaments when the
+    rounds were close to the player count, and never at about half of it.
+    So the limit is half the players, rounded down (decided in #35).
+    """
+    return player_count // 2
+
+
 # The results an organizer can enter for a played game are PLAYABLE_RESULTS,
 # defined next to the Game model (issue #54). "bye" is not one of them: byes
 # get their result automatically when the round is paired. A forfeit (a
@@ -143,6 +156,10 @@ class TournamentService:
         The Tournament model checks the details (e.g. Swiss needs num_rounds).
         If they're invalid, Pydantic raises ValidationError, which is a kind
         of ValueError.
+
+        Swiss may have at most max_swiss_rounds(max_players) rounds, otherwise
+        ValueError (decided in #35). start_tournament checks again with the
+        real number of players.
         """
         tournament = Tournament(
             id=uuid4().hex,  # a random, unique id like "3f2b9c..."
@@ -152,6 +169,15 @@ class TournamentService:
             max_players=max_players,
             num_rounds=num_rounds,
         )
+        # Checked after the model, so the model's own checks (e.g. at least 2
+        # players, whole numbers) come first and give their usual messages.
+        if tournament.format == "swiss":
+            limit = max_swiss_rounds(tournament.max_players)
+            if tournament.num_rounds > limit:
+                raise ValueError(
+                    f"a Swiss tournament for {tournament.max_players} players can have at most "
+                    f"{limit} rounds (got {tournament.num_rounds})"
+                )
         self.repository.add(tournament)
         return tournament
 
@@ -221,12 +247,23 @@ class TournamentService:
         Needs at least MIN_PLAYERS_TO_START active (not withdrawn) players.
         This doesn't create any games: the organizer pairs round 1 separately
         with pair_current_round (decided in issue #14).
+
+        A Swiss tournament may not fill all its places, so its rounds are
+        checked again here against the players who actually registered: at
+        most max_swiss_rounds(active players), otherwise ValueError (decided
+        in #35). The organizer can then wait for more players or cancel.
         """
         tournament = self._get_tournament_in_status(
             tournament_id, TournamentStatus.REGISTRATION_OPEN, "start"
         )
-        if len(tournament.active_player_ids) < MIN_PLAYERS_TO_START:
+        player_count = len(tournament.active_player_ids)
+        if player_count < MIN_PLAYERS_TO_START:
             raise ValueError(f"need at least {MIN_PLAYERS_TO_START} players to start")
+        if tournament.format == "swiss" and tournament.num_rounds > max_swiss_rounds(player_count):
+            raise ValueError(
+                f"cannot start: {tournament.num_rounds} Swiss rounds need at least "
+                f"{2 * tournament.num_rounds} players, but only {player_count} registered"
+            )
 
         tournament.status = TournamentStatus.IN_PROGRESS
         tournament.current_round = 1
