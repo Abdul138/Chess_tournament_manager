@@ -110,6 +110,26 @@ def test_register_refuses_a_password_shorter_than_eight_characters(client, user_
     assert user_repo.load_all() == []
 
 
+def test_register_refuses_a_password_with_a_broken_character(client, user_repo):
+    # "\ud800" is half of a character on its own: valid JSON, but not real text.
+    response = client.post(
+        "/auth/register",
+        content='{"username": "Magnus", "password": "abcdefgh\\ud800"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert user_repo.load_all() == []
+
+
+def test_validation_errors_do_not_send_the_password_back(client):
+    response = register(client, password="secret7")  # too short
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "password"]
+    assert "secret7" not in response.text
+
+
 def test_register_refuses_a_missing_field(client):
     assert client.post("/auth/register", json={"username": "Magnus"}).status_code == 422
 

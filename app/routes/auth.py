@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from app.repositories.user_repository import UserRepository
 from app.services.auth_service import (
     InvalidCredentialsError,
+    InvalidPasswordError,
     UsernameTakenError,
     authenticate_user,
     create_access_token,
@@ -78,6 +79,11 @@ def register(body: RegisterRequest, user_repo: UserRepo) -> UserOut:
     except UsernameTakenError:
         # 409 Conflict: the request is fine, but clashes with an existing user.
         raise HTTPException(status.HTTP_409_CONFLICT, detail="Username already taken")
+    except InvalidPasswordError:
+        # A fixed message, so the password is never sent back in the answer.
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Password contains an invalid character"
+        )
     return UserOut(id=user.id, username=user.username, role=user.role, rating=user.rating)
 
 

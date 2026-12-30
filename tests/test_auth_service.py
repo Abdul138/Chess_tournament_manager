@@ -8,11 +8,12 @@ import time
 import pytest
 
 from app.config import DATA_DIR
-from app.services import auth_service
 from app.models import User
+from app.services import auth_service
 from app.services.auth_service import (
     TOKEN_LIFETIME_SECONDS,
     InvalidCredentialsError,
+    InvalidPasswordError,
     UsernameTakenError,
     authenticate_user,
     create_access_token,
@@ -338,12 +339,38 @@ def test_register_user_refuses_a_taken_username_ignoring_case(user_repo):
 
 
 def test_register_user_turns_a_lost_race_into_username_taken(user_repo, monkeypatch):
-    # Pretend another request saved "Magnus" right after our own check.
-    monkeypatch.setattr(user_repo, "get_by_username", lambda username: None)
+    # Pretend another request saved "Magnus" right after our own check:
+    # the first lookup says "free", later lookups see the real file.
+    real_lookup = user_repo.get_by_username
+    lookups = []
+
+    def lookup(username):
+        lookups.append(username)
+        return None if len(lookups) == 1 else real_lookup(username)
+
+    monkeypatch.setattr(user_repo, "get_by_username", lookup)
     user_repo.add(User(id="other", username="Magnus", password_hash="x", role="player"))
 
     with pytest.raises(UsernameTakenError):
         register_user(user_repo, "magnus", "password123")
+
+
+def test_register_user_does_not_hide_other_errors_as_username_taken(user_repo, monkeypatch):
+    # e.g. a broken users.json: that must not look like "username taken".
+    def broken_add(user):
+        raise ValueError("users.json is broken")
+
+    monkeypatch.setattr(user_repo, "add", broken_add)
+
+    with pytest.raises(ValueError, match="broken") as error:
+        register_user(user_repo, "Magnus", "password123")
+    assert not isinstance(error.value, UsernameTakenError)
+
+
+def test_register_user_refuses_a_password_with_a_broken_character(user_repo):
+    with pytest.raises(InvalidPasswordError):
+        register_user(user_repo, "Magnus", "abcdefgh\ud800")
+    assert user_repo.load_all() == []
 
 
 # ---------- authenticate_user ----------

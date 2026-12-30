@@ -247,6 +247,15 @@ class UsernameTakenError(ValueError):
     """Raised by register_user when the username is already in use."""
 
 
+class InvalidPasswordError(ValueError):
+    """Raised by register_user when the password isn't real text.
+
+    JSON can carry a broken character such as "\\ud800" (half of a
+    character on its own). It can't be turned into bytes for hashing, so we
+    refuse it instead of crashing.
+    """
+
+
 class InvalidCredentialsError(ValueError):
     """Raised by authenticate_user for a wrong username OR a wrong password.
 
@@ -271,8 +280,13 @@ def register_user(user_repo: UserRepository, username: str, password: str) -> Us
 
     The password is hashed before saving; the plain password is never stored.
     Raises UsernameTakenError if the username is taken, ignoring upper/lower
-    case (UserRepository checks this, see #22).
+    case (UserRepository checks this, see #22), and InvalidPasswordError if
+    the password contains a broken character.
     """
+    try:
+        password.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise InvalidPasswordError("password contains an invalid character") from error
     if user_repo.get_by_username(username) is not None:
         raise UsernameTakenError(f"username {username!r} is already taken")
     user = User(
@@ -284,7 +298,11 @@ def register_user(user_repo: UserRepository, username: str, password: str) -> Us
     try:
         user_repo.add(user)
     except ValueError as error:
-        # Someone else took the name between our check and the save.
+        # Someone else may have taken the name between our check and the save.
+        # Only call it "taken" if that is really what happened; any other
+        # error (e.g. a broken users.json) is passed on unchanged.
+        if user_repo.get_by_username(username) is None:
+            raise
         raise UsernameTakenError(str(error)) from error
     return user
 
