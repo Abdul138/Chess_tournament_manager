@@ -21,8 +21,13 @@ from app.services.tournament_service import TournamentService, max_swiss_rounds
 #     cancelled_tournament -> cancelled (cancelled while still a draft)
 #
 # The others: open_with_players / started_with_players / paired_round_one build
-# a round robin with chosen players, complete_current_round / play_all_rounds
-# play its rounds, and started_swiss builds a started Swiss tournament.
+# a round robin with chosen players, and complete_current_round /
+# play_all_rounds play its rounds.
+#
+# Swiss: open_swiss builds one with registration open, and the rest build on
+# it: started_swiss (started), open_swiss_with_players (players u1, u2, ...
+# all rated 1000), and swiss_played_with_more_rounds /
+# swiss_stuck_after_round_three (rounds already played, for finishing early).
 
 def create_round_robin(service, max_players=4):
     return service.create_tournament(
@@ -92,25 +97,69 @@ def cancelled_tournament(service):
     return service.cancel_tournament(tournament.id)
 
 
-def started_swiss(service, user_repo, ratings, num_rounds=None):
-    """Save a user for each rating, then create, fill and start a Swiss tournament.
+def open_swiss(service, user_repo, ratings, num_rounds, max_players=None):
+    """Save a user for each rating, then create a Swiss and register them all.
 
     ratings maps player id to rating; players register in that order.
-    num_rounds defaults to the most the rules allow (half the players, #35).
+    max_players defaults to exactly the number of players. Returns the
+    tournament with registration still open.
     """
-    if num_rounds is None:
-        num_rounds = max_swiss_rounds(len(ratings))
+    if max_players is None:
+        max_players = len(ratings)
     for player_id, rating in ratings.items():
         user_repo.add(User(id=player_id, username=player_id, password_hash="x",
                            role="player", rating=rating))
     tournament = service.create_tournament(
         name="Club Swiss", organizer_id="o1", format="swiss",
-        max_players=len(ratings), num_rounds=num_rounds,
+        max_players=max_players, num_rounds=num_rounds,
     )
     service.open_registration(tournament.id)
     for player_id in ratings:
         service.register_player(tournament.id, player_id)
+    return service.get_tournament(tournament.id)
+
+
+def started_swiss(service, user_repo, ratings, num_rounds=None):
+    """Like open_swiss, then start the tournament.
+
+    num_rounds defaults to the most the rules allow (half the players, #35).
+    """
+    if num_rounds is None:
+        num_rounds = max_swiss_rounds(len(ratings))
+    tournament = open_swiss(service, user_repo, ratings, num_rounds)
     return service.start_tournament(tournament.id)
+
+
+def open_swiss_with_players(service, user_repo, player_count, max_players, num_rounds):
+    """A Swiss with registration open and players u1, u2, ... (all rated 1000) registered."""
+    ratings = {f"u{n}": 1000 for n in range(1, player_count + 1)}
+    return open_swiss(service, user_repo, ratings, num_rounds, max_players)
+
+
+# 6 players who draw every game get stuck in round 4: no pairing is left
+# without a rematch. The round limit (#35) stops anyone creating 4 rounds
+# for 6 players today, so these helpers raise num_rounds directly in
+# storage, like a tournament saved before the limit existed.
+
+SIX_PLAYERS = {f"u{n}": 2000 - 10 * n for n in range(1, 7)}
+
+
+def swiss_played_with_more_rounds(service, user_repo, ratings, num_rounds, played, result):
+    """A Swiss with num_rounds raised in storage, and its first `played` rounds all ending in result."""
+    tournament = started_swiss(service, user_repo, ratings)
+    stored = service.get_tournament(tournament.id)
+    stored.num_rounds = num_rounds
+    service.repository.update(stored)
+    for round_number in range(1, played + 1):
+        complete_current_round(service, tournament.id, result)
+        if round_number < played:
+            service.advance_round(tournament.id)
+    return service.get_tournament(tournament.id)
+
+
+def swiss_stuck_after_round_three(service, user_repo, num_rounds=4):
+    """A 6-player Swiss with rounds 1-3 all drawn (round 3 is current); round 4 can't be paired."""
+    return swiss_played_with_more_rounds(service, user_repo, SIX_PLAYERS, num_rounds, 3, "1/2-1/2")
 
 
 # ---------- Setup ----------
@@ -1041,15 +1090,7 @@ def test_swiss_full_tournament_can_be_finished(tournament_service, user_repo, ga
 
 def test_swiss_withdrawn_player_is_not_paired(tournament_service, user_repo):
     ratings = {"u1": 1500, "u2": 1400, "u3": 1300, "u4": 1200, "u5": 1100}
-    for player_id, rating in ratings.items():
-        user_repo.add(User(id=player_id, username=player_id, password_hash="x",
-                           role="player", rating=rating))
-    tournament = tournament_service.create_tournament(
-        name="Club Swiss", organizer_id="o1", format="swiss", max_players=5, num_rounds=2,
-    )
-    tournament_service.open_registration(tournament.id)
-    for player_id in ratings:
-        tournament_service.register_player(tournament.id, player_id)
+    tournament = open_swiss(tournament_service, user_repo, ratings, num_rounds=2)
     tournament_service.withdraw_player(tournament.id, "u2")
     tournament_service.start_tournament(tournament.id)
 
@@ -1113,19 +1154,6 @@ def test_round_robin_is_not_affected_by_the_swiss_limit(tournament_service):
     assert tournament.total_rounds == 0  # no players yet; derived from players later
 
 
-def open_swiss_with_players(service, user_repo, player_count, max_players, num_rounds):
-    """A Swiss tournament with registration open and player_count players registered."""
-    tournament = service.create_tournament(
-        name="Club Swiss", organizer_id="o1", format="swiss",
-        max_players=max_players, num_rounds=num_rounds,
-    )
-    service.open_registration(tournament.id)
-    for n in range(1, player_count + 1):
-        user_repo.add(User(id=f"u{n}", username=f"u{n}", password_hash="x", role="player"))
-        service.register_player(tournament.id, f"u{n}")
-    return tournament
-
-
 def test_start_swiss_checks_rounds_against_the_players_who_registered(tournament_service, user_repo):
     # Room for 10 players and 5 rounds, but only 6 signed up: 5 rounds would need 10.
     tournament = open_swiss_with_players(tournament_service, user_repo, 6, max_players=10, num_rounds=5)
@@ -1165,31 +1193,8 @@ def test_start_round_robin_is_not_affected_by_the_swiss_limit(tournament_service
 
 
 # ---------- Finishing a Swiss early (issue #35) ----------
-# 6 players who draw every game get stuck in round 4: no pairing is left
-# without a rematch. The round limit (#35) stops anyone creating 4 rounds
-# for 6 players today, so these tests raise num_rounds directly in storage,
-# like a tournament saved before the limit existed.
-
-SIX_PLAYERS = {f"u{n}": 2000 - 10 * n for n in range(1, 7)}
-
-
-def swiss_played_with_more_rounds(service, user_repo, ratings, num_rounds, played, result):
-    """A Swiss with num_rounds raised in storage, and its first `played` rounds all ending in result."""
-    tournament = started_swiss(service, user_repo, ratings)
-    stored = service.get_tournament(tournament.id)
-    stored.num_rounds = num_rounds
-    service.repository.update(stored)
-    for round_number in range(1, played + 1):
-        complete_current_round(service, tournament.id, result)
-        if round_number < played:
-            service.advance_round(tournament.id)
-    return service.get_tournament(tournament.id)
-
-
-def swiss_stuck_after_round_three(service, user_repo, num_rounds=4):
-    """A 6-player Swiss with rounds 1-3 all drawn (round 3 is current); round 4 can't be paired."""
-    return swiss_played_with_more_rounds(service, user_repo, SIX_PLAYERS, num_rounds, 3, "1/2-1/2")
-
+# These use SIX_PLAYERS and swiss_stuck_after_round_three from the Helpers
+# section: 6 players who draw every game can't pair round 4.
 
 def test_stuck_swiss_really_cannot_pair_round_four(tournament_service, user_repo):
     tournament = swiss_stuck_after_round_three(tournament_service, user_repo)
