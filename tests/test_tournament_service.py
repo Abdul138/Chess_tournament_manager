@@ -97,12 +97,13 @@ def cancelled_tournament(service):
     return service.cancel_tournament(tournament.id)
 
 
-def open_swiss(service, user_repo, ratings, num_rounds, max_players=None):
+def open_swiss(service, user_repo, ratings, *, num_rounds, max_players=None):
     """Save a user for each rating, then create a Swiss and register them all.
 
     ratings maps player id to rating; players register in that order.
-    max_players defaults to exactly the number of players. Returns the
-    tournament with registration still open.
+    max_players defaults to exactly the number of players. num_rounds and
+    max_players must be given by name, so they can't be swapped by mistake.
+    Returns the tournament with registration still open.
     """
     if max_players is None:
         max_players = len(ratings)
@@ -126,14 +127,14 @@ def started_swiss(service, user_repo, ratings, num_rounds=None):
     """
     if num_rounds is None:
         num_rounds = max_swiss_rounds(len(ratings))
-    tournament = open_swiss(service, user_repo, ratings, num_rounds)
+    tournament = open_swiss(service, user_repo, ratings, num_rounds=num_rounds)
     return service.start_tournament(tournament.id)
 
 
 def open_swiss_with_players(service, user_repo, player_count, max_players, num_rounds):
     """A Swiss with registration open and players u1, u2, ... (all rated 1000) registered."""
     ratings = {f"u{n}": 1000 for n in range(1, player_count + 1)}
-    return open_swiss(service, user_repo, ratings, num_rounds, max_players)
+    return open_swiss(service, user_repo, ratings, num_rounds=num_rounds, max_players=max_players)
 
 
 # 6 players who draw every game get stuck in round 4: no pairing is left
@@ -1193,8 +1194,9 @@ def test_start_round_robin_is_not_affected_by_the_swiss_limit(tournament_service
 
 
 # ---------- Finishing a Swiss early (issue #35) ----------
-# These use SIX_PLAYERS and swiss_stuck_after_round_three from the Helpers
-# section: 6 players who draw every game can't pair round 4.
+# Many of these use SIX_PLAYERS, swiss_stuck_after_round_three or
+# swiss_played_with_more_rounds from the Helpers section: 6 players who draw
+# every game can't pair round 4.
 
 def test_stuck_swiss_really_cannot_pair_round_four(tournament_service, user_repo):
     tournament = swiss_stuck_after_round_three(tournament_service, user_repo)
