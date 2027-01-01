@@ -1,4 +1,4 @@
-"""Tests for POST /auth/register and POST /auth/login (issue #28)."""
+"""Tests for POST /auth/register, POST /auth/login (issue #28) and GET /auth/me (#59)."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,7 +6,14 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.models import User
 from app.routes.auth import get_user_repository
-from app.services.auth_service import decode_access_token, hash_password, verify_password
+from app.services import auth_service
+from app.services.auth_service import (
+    TOKEN_LIFETIME_SECONDS,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 
 TEST_SECRET = "test-secret-for-the-route-tests"
 
@@ -178,3 +185,111 @@ def test_wrong_password_and_unknown_username_get_the_same_answer(client):
 
 def test_login_refuses_a_missing_field(client):
     assert client.post("/auth/login", json={"username": "Magnus"}).status_code == 422
+
+
+# ---------- GET /auth/me ----------
+
+def me(client, token):
+    return client.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+
+def token_for(client, username="Magnus", password="password123"):
+    """Sign up and log in, and return the login token."""
+    register(client, username, password)
+    return login(client, username, password).json()["access_token"]
+
+
+def assert_not_authenticated(response):
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Not authenticated"}
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_me_returns_the_logged_in_user(client, user_repo):
+    token = token_for(client)
+
+    response = me(client, token)
+
+    assert response.status_code == 200
+    user = user_repo.get_by_username("Magnus")
+    assert response.json() == {"id": user.id, "username": "Magnus", "role": "player", "rating": 1000}
+
+
+def test_me_never_returns_the_password_hash(client):
+    response = me(client, token_for(client))
+
+    assert "password_hash" not in response.json()
+    assert "scrypt" not in response.text
+
+
+def test_me_accepts_a_lowercase_bearer_scheme(client):
+    token = token_for(client)
+
+    response = client.get("/auth/me", headers={"Authorization": f"bearer {token}"})
+
+    assert response.status_code == 200
+
+
+def test_me_takes_the_role_from_users_json_not_from_the_token(client, user_repo):
+    # Made an organizer by hand after logging in: it counts straight away (#59).
+    token = token_for(client)
+    user = user_repo.get_by_username("Magnus")
+    user_repo.save_all([user.model_copy(update={"role": "organizer"})])
+
+    response = me(client, token)
+
+    assert decode_access_token(token)["role"] == "player"
+    assert response.json()["role"] == "organizer"
+
+
+def test_me_without_a_token_is_refused(client):
+    assert_not_authenticated(client.get("/auth/me"))
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "",
+        "Bearer",
+        "Bearer ",
+        "Basic dXNlcjpwYXNz",  # another login scheme
+        "Bearer not-a-token",
+        "Bearer a.b.c",
+    ],
+)
+def test_me_with_a_malformed_header_is_refused(client, header):
+    assert_not_authenticated(client.get("/auth/me", headers={"Authorization": header}))
+
+
+def test_me_with_a_changed_token_is_refused(client):
+    token = token_for(client)
+    header, payload, signature = token.split(".")
+    changed_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+
+    assert_not_authenticated(me(client, f"{header}.{payload}.{changed_signature}"))
+
+
+def test_me_with_a_token_signed_with_another_secret_is_refused(client, monkeypatch, user_repo):
+    register(client)
+    user = user_repo.get_by_username("Magnus")
+    monkeypatch.setenv("JWT_SECRET", "some-other-secret")
+    forged = create_access_token(user.id, "organizer")
+    monkeypatch.setenv("JWT_SECRET", TEST_SECRET)
+
+    assert_not_authenticated(me(client, forged))
+
+
+def test_me_with_an_expired_token_is_refused(client, monkeypatch):
+    token = token_for(client)
+    issued_at = decode_access_token(token)["iat"]
+
+    monkeypatch.setattr(auth_service, "_now", lambda: issued_at + TOKEN_LIFETIME_SECONDS)
+
+    assert_not_authenticated(me(client, token))
+
+
+def test_me_for_a_user_who_no_longer_exists_is_refused(client, user_repo):
+    token = token_for(client)
+    user_repo.save_all([])  # the user was removed from users.json
+
+    assert_not_authenticated(me(client, token))
