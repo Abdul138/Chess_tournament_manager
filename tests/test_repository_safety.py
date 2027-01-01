@@ -6,6 +6,8 @@ nothing was lost. Without the lock, some of these saves go missing.
 """
 
 import json
+import os
+import stat
 import threading
 
 import pytest
@@ -153,3 +155,55 @@ def test_a_failed_write_keeps_the_old_file(user_repo, tmp_path, monkeypatch):
     # The old file is untouched and the half-done temporary file is gone.
     assert (tmp_path / "users.json").read_text(encoding="utf-8") == before
     assert [p.name for p in tmp_path.iterdir()] == ["users.json"]
+
+
+def test_saving_keeps_the_file_permissions(user_repo, tmp_path):
+    if os.name == "nt":
+        pytest.skip("Windows doesn't use Unix file permissions")
+    path = tmp_path / "users.json"
+    user_repo.save_all([])
+    path.chmod(0o640)
+
+    user_repo.save_all([make_user("u1")])
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+
+
+def test_a_new_file_gets_the_usual_permissions(user_repo, tmp_path):
+    if os.name == "nt":
+        pytest.skip("Windows doesn't use Unix file permissions")
+
+    user_repo.save_all([])
+
+    assert stat.S_IMODE((tmp_path / "users.json").stat().st_mode) == 0o666 & ~base._UMASK
+
+
+def test_replace_is_retried_while_windows_says_the_file_is_in_use(user_repo, tmp_path, monkeypatch):
+    real_replace = os.replace
+    calls = []
+
+    def busy_twice(source, target):
+        calls.append(target)
+        if len(calls) <= 2:
+            raise PermissionError("file in use")
+        real_replace(source, target)
+
+    monkeypatch.setattr(base.os, "replace", busy_twice)
+    monkeypatch.setattr(base, "_REPLACE_WAIT_SECONDS", 0)
+
+    user_repo.save_all([make_user("u1")])
+
+    assert len(calls) == 3
+    assert [user.id for user in user_repo.load_all()] == ["u1"]
+
+
+def test_replace_gives_up_if_the_file_stays_in_use(user_repo, tmp_path, monkeypatch):
+    def always_busy(source, target):
+        raise PermissionError("file in use")
+
+    monkeypatch.setattr(base.os, "replace", always_busy)
+    monkeypatch.setattr(base, "_REPLACE_WAIT_SECONDS", 0)
+
+    with pytest.raises(PermissionError):
+        user_repo.save_all([make_user("u1")])
+    assert [p.name for p in tmp_path.iterdir()] == []  # no temporary file left behind

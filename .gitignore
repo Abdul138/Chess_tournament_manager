@@ -26,6 +26,9 @@ dist/
 .env
 .env.*
 
+# Temporary files left in data/ if the server is killed mid-save (#60)
+data/.*.tmp
+
 # Editors and IDEs
 .vscode/
 .idea/

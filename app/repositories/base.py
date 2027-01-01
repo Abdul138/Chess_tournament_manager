@@ -1,7 +1,9 @@
 import json
 import os
 import tempfile
+import stat
 import threading
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -34,6 +36,48 @@ def _lock_for(file_path: Path) -> threading.RLock:
         return _file_locks.setdefault(key, threading.RLock())
 
 
+# New files get the usual permissions for this computer (the "umask" setting).
+# os.umask can only be read by setting it, so we do that once, at import time.
+_UMASK = os.umask(0)
+os.umask(_UMASK)
+
+# On Windows, os.replace fails with PermissionError while another thread has
+# the file open for reading. Reads are quick, so we wait a moment and retry.
+_REPLACE_ATTEMPTS = 10
+_REPLACE_WAIT_SECONDS = 0.01
+
+
+def _replace_file(source: str, target: Path) -> None:
+    """os.replace, retried briefly if Windows says the file is in use."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_WAIT_SECONDS)
+
+
+def _fsync_folder(folder: Path) -> None:
+    """Ask the disk to save the folder's list of files too.
+
+    After os.replace the *folder* records which file is "users.json". On
+    Linux and macOS we save that as well, so a power cut can't bring the old
+    file back. Windows can't open folders this way, so there we skip it.
+    """
+    try:
+        folder_handle = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(folder_handle)
+    except OSError:
+        pass
+    finally:
+        os.close(folder_handle)
+
+
 def _write_text_safely(file_path: Path, text: str) -> None:
     """Write text to file_path so it is never left half-written (issue #60).
 
@@ -41,9 +85,13 @@ def _write_text_safely(file_path: Path, text: str) -> None:
     swap it in with os.replace. os.replace swaps the whole file in one step,
     so anyone reading the file sees either the old contents or the new ones,
     never half of each, even if the server crashes in the middle.
+
+    One difference from a plain write: if file_path is a symbolic link, the
+    link is replaced by a normal file instead of writing through it.
     """
     # The temporary file must be in the same folder: os.replace can only swap
-    # files in one step when they are on the same disk.
+    # files in one step when they are on the same disk. Its name starts with
+    # a dot and ends in .tmp (gitignored), e.g. ".users.json.k3j9.tmp".
     handle, temp_name = tempfile.mkstemp(
         dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp"
     )
@@ -52,7 +100,16 @@ def _write_text_safely(file_path: Path, text: str) -> None:
             temp_file.write(text)
             temp_file.flush()
             os.fsync(temp_file.fileno())  # make sure it's really on the disk
-        os.replace(temp_name, file_path)
+        # mkstemp makes the file readable by its owner only. Give it the
+        # permissions the old file had (or the usual ones for a new file),
+        # so saving never changes who can read the data.
+        try:
+            mode = stat.S_IMODE(file_path.stat().st_mode)
+        except FileNotFoundError:
+            mode = 0o666 & ~_UMASK
+        os.chmod(temp_name, mode)
+        _replace_file(temp_name, file_path)
+        _fsync_folder(file_path.parent)
     except BaseException:
         # Something went wrong: remove the temporary file, keep the old one.
         Path(temp_name).unlink(missing_ok=True)
