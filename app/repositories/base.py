@@ -1,8 +1,62 @@
 import json
+import os
+import tempfile
+import threading
 from collections.abc import Iterable
 from pathlib import Path
 
 from pydantic import BaseModel
+
+# ---------- One lock per JSON file (issue #60) ----------
+# Every change works like this: read the whole file, change the list, write
+# the whole file back. FastAPI runs requests on several threads at once, so
+# without a lock two sign-ups could both read the old file, and the second
+# write would wipe out the first user.
+#
+# A lock lets only one thread at a time through a read-change-write. The
+# routes make a *new* repository object for every request, so the lock can't
+# live on the object: all repositories for the same file share one lock,
+# kept in this dictionary.
+#
+# RLock ("re-entrant lock") means a thread that already holds the lock can
+# take it again, e.g. when _add_all calls save_all while holding it.
+#
+# This protects one server process, which is what `uvicorn app.main:app`
+# runs. Several processes would need a real database (out of scope, #60).
+_file_locks: dict[Path, threading.RLock] = {}
+_file_locks_guard = threading.Lock()  # protects the dictionary itself
+
+
+def _lock_for(file_path: Path) -> threading.RLock:
+    """Return the lock for this file, the same one for every repository using it."""
+    key = file_path.resolve()  # so "data/users.json" and its full path match
+    with _file_locks_guard:
+        return _file_locks.setdefault(key, threading.RLock())
+
+
+def _write_text_safely(file_path: Path, text: str) -> None:
+    """Write text to file_path so it is never left half-written (issue #60).
+
+    We write to a temporary file in the same folder first, and only then
+    swap it in with os.replace. os.replace swaps the whole file in one step,
+    so anyone reading the file sees either the old contents or the new ones,
+    never half of each, even if the server crashes in the middle.
+    """
+    # The temporary file must be in the same folder: os.replace can only swap
+    # files in one step when they are on the same disk.
+    handle, temp_name = tempfile.mkstemp(
+        dir=file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as temp_file:
+            temp_file.write(text)
+            temp_file.flush()
+            os.fsync(temp_file.fileno())  # make sure it's really on the disk
+        os.replace(temp_name, file_path)
+    except BaseException:
+        # Something went wrong: remove the temporary file, keep the old one.
+        Path(temp_name).unlink(missing_ok=True)
+        raise
 
 
 class BaseRepository[T: BaseModel]:
@@ -15,17 +69,27 @@ class BaseRepository[T: BaseModel]:
     def __init__(self, file_path: Path, model: type[T]) -> None:
         self.file_path = file_path
         self.model = model
+        # Shared with every other repository for the same file (see _lock_for).
+        # Methods that read, change and write the file hold it the whole time.
+        self._lock = _lock_for(file_path)
 
     def load_all(self) -> list[T]:
         """Read the JSON file and turn each entry into a validated model.
 
         If the file doesn't exist yet, create it as an empty list.
+
+        Reading doesn't need the lock: files are only ever swapped in whole
+        (see _write_text_safely), so a read never sees half a file.
         """
         try:
             text = self.file_path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            self.file_path.write_text("[]", encoding="utf-8")
-            return []
+            with self._lock:
+                # Look again now that we hold the lock: another thread may
+                # have created the file (and saved something) in the meantime.
+                if not self.file_path.exists():
+                    _write_text_safely(self.file_path, "[]")
+                text = self.file_path.read_text(encoding="utf-8")
         data = json.loads(text)
         return [self.model.model_validate(item) for item in data]
 
@@ -33,7 +97,8 @@ class BaseRepository[T: BaseModel]:
         """Replace the file's contents with the given models."""
         # mode="json" converts values like enums into plain JSON types.
         data = [item.model_dump(mode="json") for item in items]
-        self.file_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        with self._lock:
+            _write_text_safely(self.file_path, json.dumps(data, indent=2))
 
     # ---------- Finding, replacing and deleting items ----------
 
@@ -66,13 +131,14 @@ class BaseRepository[T: BaseModel]:
         public `update` method that calls it, and one that shouldn't (users,
         for now) simply doesn't.
         """
-        items = self.load_all()
-        for index, existing in enumerate(items):
-            if existing.id == item.id:
-                items[index] = item
-                self.save_all(items)
-                return
-        raise self._not_found(item.id)
+        with self._lock:  # no other thread may change the file until we've saved
+            items = self.load_all()
+            for index, existing in enumerate(items):
+                if existing.id == item.id:
+                    items[index] = item
+                    self.save_all(items)
+                    return
+            raise self._not_found(item.id)
 
     def _delete(self, item_id: str) -> None:
         """Remove the stored item with this id, permanently.
@@ -84,11 +150,12 @@ class BaseRepository[T: BaseModel]:
         should allow deleting (only tournaments; TournamentService allows it
         only for drafts) exposes a public `delete` method that calls it.
         """
-        items = self.load_all()
-        remaining = [item for item in items if item.id != item_id]
-        if len(remaining) == len(items):
-            raise self._not_found(item_id)
-        self.save_all(remaining)
+        with self._lock:
+            items = self.load_all()
+            remaining = [item for item in items if item.id != item_id]
+            if len(remaining) == len(items):
+                raise self._not_found(item_id)
+            self.save_all(remaining)
 
     def _not_found(self, item_id: str) -> ValueError:
         """Make the error for "no stored item has this id".
@@ -133,10 +200,11 @@ class BaseRepository[T: BaseModel]:
         public, so only games get an add_many: UserRepository.add also checks
         that the username is free, and a public "add many" would skip that.
         """
-        items = self.load_all()
-        self._check_new_ids(items, new_items)
-        items.extend(new_items)
-        self.save_all(items)
+        with self._lock:
+            items = self.load_all()
+            self._check_new_ids(items, new_items)
+            items.extend(new_items)
+            self.save_all(items)
 
     def add(self, item: T) -> None:
         """Save one new item.
