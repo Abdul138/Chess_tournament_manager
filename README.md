@@ -1,6 +1,6 @@
 # Chess Tournament Manager
 
-A backend API for running chess tournaments (round-robin and Swiss), built with FastAPI, Pydantic and pytest using the Repository Pattern. Data is stored in JSON files in `data/`. Only the example files (`data/*.example.json`, with demo users) are in Git: the real `users.json`, `tournaments.json` and `games.json` are created from them the first time the app needs them, and are gitignored, so accounts you create while testing stay on your computer. To start over with the demo data, delete the real files.
+A backend API for running chess tournaments (round-robin and Swiss), built with FastAPI, Pydantic and pytest using the Repository Pattern. Data is stored in JSON files in `data/`. Only the example files (`data/*.example.json`, with demo users) are in Git: the real `users.json`, `tournaments.json` and `games.json` are created from them the first time the app needs them, and are gitignored, so accounts you create while testing stay on your computer. To start over with the demo data, delete the real files. Organizers are set by hand: change a user's `role` to `organizer` in your local `data/users.json` (it appears once the app has run, e.g. after the first sign-up or login).
 
 This is a learning project and is still in progress.
 

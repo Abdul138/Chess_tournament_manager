@@ -163,11 +163,22 @@ class BaseRepository[T: BaseModel]:
         return self.file_path.with_name(f"{self.file_path.stem}.example.json")
 
     def _starting_text(self) -> str:
-        """What a new data file starts with: the example's contents, or "[]"."""
+        """What a new data file starts with: the example's contents, or "[]".
+
+        A broken example raises ValueError *before* anything is written, so
+        fixing the example is enough; no broken copy is left to delete.
+        """
         try:
-            return self.example_path.read_text(encoding="utf-8")
+            text = self.example_path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return "[]"
+        try:
+            data = json.loads(text)
+        except ValueError as error:
+            raise ValueError(f"{self.example_path.name} is not valid JSON: {error}") from error
+        if not isinstance(data, list):
+            raise ValueError(f"{self.example_path.name} must contain a JSON list")
+        return text
 
     def save_all(self, items: list[T]) -> None:
         """Replace the file's contents with the given models."""

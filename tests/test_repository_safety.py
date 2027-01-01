@@ -263,3 +263,12 @@ def test_the_committed_example_files_load(name, tmp_path):
     (tmp_path / f"{name}.example.json").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
 
     repos[name](tmp_path / f"{name}.json").load_all()  # raises if an entry isn't valid
+
+
+@pytest.mark.parametrize("broken", ["", "{not json", '{"a": 1}'])
+def test_a_broken_example_is_refused_and_not_copied(tmp_path, broken):
+    (tmp_path / "users.example.json").write_text(broken, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="users.example.json"):
+        UserRepository(tmp_path / "users.json").load_all()
+    assert not (tmp_path / "users.json").exists()  # fixing the example is enough
