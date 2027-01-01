@@ -22,7 +22,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Chess Tournament Manager", lifespan=lifespan)
-app.include_router(auth.router)  # /auth/register and /auth/login
+app.include_router(auth.router)  # /auth/register, /auth/login and /auth/me
 
 
 @app.exception_handler(RequestValidationError)
