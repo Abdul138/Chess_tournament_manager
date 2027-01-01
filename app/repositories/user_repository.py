@@ -44,9 +44,12 @@ class UserRepository(BaseRepository[User]):
         "Magnus" exists). The username is stored with its capitalization
         unchanged.
         """
-        users = self.load_all()
-        self._check_new_ids(users, [user])
-        if self._find_username(users, user.username) is not None:
-            raise ValueError(f"username {user.username!r} is already taken")
-        users.append(user)
-        self.save_all(users)
+        # Hold the file's lock (issue #60), so two sign-ups at the same moment
+        # can't both pass the checks and then overwrite each other.
+        with self._lock:
+            users = self.load_all()
+            self._check_new_ids(users, [user])
+            if self._find_username(users, user.username) is not None:
+                raise ValueError(f"username {user.username!r} is already taken")
+            users.append(user)
+            self.save_all(users)
