@@ -1,9 +1,23 @@
 import pytest
 
+from app.config import get_jwt_secret
 from app.repositories.game_repository import GameRepository
 from app.repositories.tournament_repository import TournamentRepository
 from app.repositories.user_repository import UserRepository
 from app.services.tournament_service import TournamentService
+
+
+@pytest.fixture(autouse=True)
+def forget_jwt_secret():
+    """Make every test read JWT_SECRET fresh.
+
+    get_jwt_secret remembers the secret after its first call (#59), so
+    without this a secret set by one test would leak into the next one.
+    autouse=True means every test uses this fixture without asking for it.
+    """
+    get_jwt_secret.cache_clear()
+    yield
+    get_jwt_secret.cache_clear()
 
 
 @pytest.fixture

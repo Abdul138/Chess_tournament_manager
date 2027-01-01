@@ -43,7 +43,7 @@ The app signs login tokens with a secret key, `JWT_SECRET`, and refuses to start
 python -c "import secrets; open('.env', 'w').write('JWT_SECRET=' + secrets.token_hex(32) + '\n')"
 ```
 
-An environment variable called `JWT_SECRET` overrides the value in `.env`. The tests don't need `.env`: they use their own test secret.
+An environment variable called `JWT_SECRET` overrides the value in `.env`. The secret is read once, when the server starts, so after changing it (for example because it leaked), restart the server. `--reload` restarts when code changes, not when `.env` changes. The tests don't need `.env`: they use their own test secret.
 
 ## Run the application
 

@@ -12,6 +12,7 @@ We read `.env` with a few lines of our own code instead of adding a package
 like python-dotenv (also decided in #21).
 """
 
+import functools
 import os
 from pathlib import Path
 
@@ -70,12 +71,24 @@ def get_setting(name: str, env_file: Path | None = None) -> str | None:
 
 # ---------- Secrets ----------
 
+@functools.cache
 def get_jwt_secret(env_file: Path | None = None) -> str:
     """Return the secret used to sign login tokens (JWTs).
 
     Raises RuntimeError if JWT_SECRET is missing or empty. main.py calls this
     when the app starts, so the server refuses to start without a secret
     (decided in #21) instead of failing later when someone logs in.
+
+    @functools.cache makes Python remember the answer after the first call,
+    so the environment and .env are read once at startup, not again for
+    every login token (#59). Two things follow from that:
+    - A failed call (RuntimeError) is not remembered, so the app still
+      refuses to start, and works once the secret is added.
+    - A new JWT_SECRET is only picked up when the server restarts. Tests that
+      change the secret call `get_jwt_secret.cache_clear()` (see conftest.py).
+
+    App code calls it with no arguments. The cache remembers one answer per
+    argument, so env_file is only for tests that read a specific file.
     """
     secret = get_setting("JWT_SECRET", env_file)
     if not secret:

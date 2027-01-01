@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import get_jwt_secret
 from app.main import app
 from app.models import User
 from app.routes.auth import get_user_repository
@@ -273,8 +274,10 @@ def test_me_with_a_token_signed_with_another_secret_is_refused(client, monkeypat
     register(client)
     user = user_repo.get_by_username("Magnus")
     monkeypatch.setenv("JWT_SECRET", "some-other-secret")
+    get_jwt_secret.cache_clear()
     forged = create_access_token(user.id, "organizer")
     monkeypatch.setenv("JWT_SECRET", TEST_SECRET)
+    get_jwt_secret.cache_clear()
 
     assert_not_authenticated(me(client, forged))
 
