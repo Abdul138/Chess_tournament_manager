@@ -107,3 +107,41 @@ def test_app_starts_with_jwt_secret(monkeypatch):
 
     with TestClient(app) as client:
         assert client.get("/health").status_code == 200
+
+
+# ---------- Reading the secret once (#59) ----------
+
+def test_get_jwt_secret_is_read_once_and_remembered(monkeypatch, no_env_secret):
+    no_env_secret.write_text("JWT_SECRET=first\n", encoding="utf-8")
+    assert get_jwt_secret() == "first"
+
+    # Changing .env or the environment later doesn't change it: it was read once.
+    no_env_secret.write_text("JWT_SECRET=second\n", encoding="utf-8")
+    monkeypatch.setenv("JWT_SECRET", "third")
+    assert get_jwt_secret() == "first"
+
+    # Forgetting it (like a server restart) reads it again.
+    get_jwt_secret.cache_clear()
+    assert get_jwt_secret() == "third"
+
+
+def test_a_missing_secret_is_not_remembered(monkeypatch, no_env_secret):
+    with pytest.raises(RuntimeError):
+        get_jwt_secret()
+
+    monkeypatch.setenv("JWT_SECRET", "added-later")
+    assert get_jwt_secret() == "added-later"
+
+
+def test_tokens_do_not_read_env_file_again(monkeypatch, no_env_secret):
+    from app.services.auth_service import create_access_token, decode_access_token
+
+    no_env_secret.write_text("JWT_SECRET=from-file\n", encoding="utf-8")
+    with TestClient(app):  # startup reads the secret
+        calls = []
+        real_read = config.read_env_file
+        monkeypatch.setattr(config, "read_env_file", lambda path: calls.append(path) or real_read(path))
+
+        decode_access_token(create_access_token("user-1", "player"))
+
+    assert calls == []

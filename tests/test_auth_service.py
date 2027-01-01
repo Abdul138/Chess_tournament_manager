@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from app.config import DATA_DIR
+from app.config import DATA_DIR, get_jwt_secret
 from app.models import User
 from app.services import auth_service
 from app.services.auth_service import (
@@ -221,6 +221,7 @@ def test_token_signed_with_other_secret_is_refused(jwt_env, monkeypatch):
     token = create_access_token("user-1", "player")
 
     monkeypatch.setenv("JWT_SECRET", "a-different-secret")
+    get_jwt_secret.cache_clear()  # as if the server restarted with the new secret
     with pytest.raises(ValueError, match="signature"):
         decode_access_token(token)
 
