@@ -293,3 +293,13 @@ def test_me_for_a_user_who_no_longer_exists_is_refused(client, user_repo):
     user_repo.save_all([])  # the user was removed from users.json
 
     assert_not_authenticated(me(client, token))
+
+
+def test_docs_offer_the_authorize_button_for_me(client):
+    # HTTPBearer puts a "bearer" security scheme in the OpenAPI schema; /docs
+    # turns it into the Authorize button (decided in #59).
+    schema = client.get("/openapi.json").json()
+
+    assert schema["components"]["securitySchemes"]["HTTPBearer"] == {"type": "http", "scheme": "bearer"}
+    assert schema["paths"]["/auth/me"]["get"]["security"] == [{"HTTPBearer": []}]
+    assert "security" not in schema["paths"]["/auth/login"]["post"]

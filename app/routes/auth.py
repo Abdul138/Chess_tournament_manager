@@ -88,7 +88,7 @@ def get_current_user(
     try:
         payload = decode_access_token(credentials.credentials)
     except ValueError:  # changed, signed with another secret, expired or not a token at all
-        raise _not_authenticated()
+        raise _not_authenticated() from None  # "from None": the 401 is the whole story
     user = user_repo.get_by_id(payload["sub"])
     if user is None:
         raise _not_authenticated()
