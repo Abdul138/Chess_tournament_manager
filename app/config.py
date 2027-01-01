@@ -86,6 +86,9 @@ def get_jwt_secret(env_file: Path | None = None) -> str:
       refuses to start, and works once the secret is added.
     - A new JWT_SECRET is only picked up when the server restarts. Tests that
       change the secret call `get_jwt_secret.cache_clear()` (see conftest.py).
+
+    App code calls it with no arguments. The cache remembers one answer per
+    argument, so env_file is only for tests that read a specific file.
     """
     secret = get_setting("JWT_SECRET", env_file)
     if not secret:
