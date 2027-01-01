@@ -132,8 +132,8 @@ def test_hash_made_with_other_allowed_n_still_verifies():
 # ---------- Sample data ----------
 
 def test_sample_users_have_hashed_passwords():
-    """The sample users in data/users.json still log in with their old passwords."""
-    users = json.loads((DATA_DIR / "users.json").read_text(encoding="utf-8"))
+    """The demo users in data/users.example.json still log in with their old passwords."""
+    users = json.loads((DATA_DIR / "users.example.json").read_text(encoding="utf-8"))
     passwords = {"Abdul138": "1234", "Magnus": "4567"}
 
     for user in users:

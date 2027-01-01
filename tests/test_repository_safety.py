@@ -207,3 +207,59 @@ def test_replace_gives_up_if_the_file_stays_in_use(user_repo, tmp_path, monkeypa
     with pytest.raises(PermissionError):
         user_repo.save_all([make_user("u1")])
     assert [p.name for p in tmp_path.iterdir()] == []  # no temporary file left behind
+
+
+# ---------- Example files (#60, part 2) ----------
+
+def test_example_path_sits_next_to_the_data_file(tmp_path):
+    assert UserRepository(tmp_path / "users.json").example_path == tmp_path / "users.example.json"
+    assert TournamentRepository(tmp_path / "t.json").example_path == tmp_path / "t.example.json"
+
+
+def test_a_missing_data_file_is_created_from_its_example(tmp_path):
+    example = [make_user("demo").model_dump(mode="json")]
+    (tmp_path / "users.example.json").write_text(json.dumps(example), encoding="utf-8")
+    repo = UserRepository(tmp_path / "users.json")
+
+    assert [user.id for user in repo.load_all()] == ["demo"]
+    assert json.loads((tmp_path / "users.json").read_text(encoding="utf-8")) == example
+
+
+def test_changes_go_to_the_data_file_never_the_example(tmp_path):
+    example_text = json.dumps([make_user("demo").model_dump(mode="json")])
+    (tmp_path / "users.example.json").write_text(example_text, encoding="utf-8")
+    repo = UserRepository(tmp_path / "users.json")
+
+    repo.add(make_user("new"))
+
+    assert [user.id for user in repo.load_all()] == ["demo", "new"]
+    assert (tmp_path / "users.example.json").read_text(encoding="utf-8") == example_text
+
+
+def test_an_existing_data_file_is_not_replaced_by_the_example(tmp_path):
+    (tmp_path / "users.example.json").write_text(
+        json.dumps([make_user("demo").model_dump(mode="json")]), encoding="utf-8"
+    )
+    repo = UserRepository(tmp_path / "users.json")
+    repo.save_all([])
+
+    assert repo.load_all() == []
+
+
+def test_without_an_example_a_missing_file_starts_empty(tmp_path):
+    assert UserRepository(tmp_path / "users.json").load_all() == []
+    assert (tmp_path / "users.json").read_text(encoding="utf-8") == "[]"
+
+
+@pytest.mark.parametrize("name", ["users", "tournaments", "games"])
+def test_the_committed_example_files_load(name, tmp_path):
+    # Every real data file is made from one of these, so they must be valid.
+    from app.config import DATA_DIR
+    from app.repositories.game_repository import GameRepository
+
+    repos = {"users": UserRepository, "tournaments": TournamentRepository, "games": GameRepository}
+    example = DATA_DIR / f"{name}.example.json"
+    assert example.is_file()
+    (tmp_path / f"{name}.example.json").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+
+    repos[name](tmp_path / f"{name}.json").load_all()  # raises if an entry isn't valid
