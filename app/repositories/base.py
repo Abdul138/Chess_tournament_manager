@@ -133,7 +133,9 @@ class BaseRepository[T: BaseModel]:
     def load_all(self) -> list[T]:
         """Read the JSON file and turn each entry into a validated model.
 
-        If the file doesn't exist yet, create it as an empty list.
+        If the file doesn't exist yet, create it: as a copy of its example
+        file next to it (users.json from users.example.json, see
+        example_path), or as an empty list if there is no example (#60).
 
         Reading doesn't need the lock: files are only ever swapped in whole
         (see _write_text_safely), so a read never sees half a file.
@@ -145,10 +147,38 @@ class BaseRepository[T: BaseModel]:
                 # Look again now that we hold the lock: another thread may
                 # have created the file (and saved something) in the meantime.
                 if not self.file_path.exists():
-                    _write_text_safely(self.file_path, "[]")
+                    _write_text_safely(self.file_path, self._starting_text())
                 text = self.file_path.read_text(encoding="utf-8")
         data = json.loads(text)
         return [self.model.model_validate(item) for item in data]
+
+    @property
+    def example_path(self) -> Path:
+        """The example file for this data file: users.json -> users.example.json.
+
+        The example files are committed to Git with demo data; the real data
+        files are gitignored, so accounts and password hashes you create while
+        testing never end up in a commit (decided in #60).
+        """
+        return self.file_path.with_name(f"{self.file_path.stem}.example.json")
+
+    def _starting_text(self) -> str:
+        """What a new data file starts with: the example's contents, or "[]".
+
+        A broken example raises ValueError *before* anything is written, so
+        fixing the example is enough; no broken copy is left to delete.
+        """
+        try:
+            text = self.example_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return "[]"
+        try:
+            data = json.loads(text)
+        except ValueError as error:
+            raise ValueError(f"{self.example_path.name} is not valid JSON: {error}") from error
+        if not isinstance(data, list):
+            raise ValueError(f"{self.example_path.name} must contain a JSON list")
+        return text
 
     def save_all(self, items: list[T]) -> None:
         """Replace the file's contents with the given models."""

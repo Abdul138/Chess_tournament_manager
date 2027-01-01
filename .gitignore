@@ -26,6 +26,12 @@ dist/
 .env
 .env.*
 
+# The real data files (#60). They are created from the committed
+# data/*.example.json files the first time the app needs them, so accounts and
+# password hashes made while testing never end up in a commit.
+data/*.json
+!data/*.example.json
+
 # Temporary files left in data/ if the server is killed mid-save (#60)
 data/.*.tmp
 
